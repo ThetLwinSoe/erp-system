@@ -18,7 +18,7 @@ import RecordPaymentModal from '../components/common/RecordPaymentModal';
 const SaleDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, canAccessCreditControl } = useAuth();
+  const { user, isSaleRep, canAccessCreditControl } = useAuth();
   const currency = user?.company?.currency || 'USD';
   const [sale, setSale] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -119,6 +119,10 @@ const SaleDetails = () => {
   };
 
   const getNextStatuses = () => {
+    // Sale Rep is read-only on order status - confirming, shipping,
+    // delivering, and cancelling are all review/fulfillment steps owned by
+    // Admin/Manager/Staff, not the rep who created the order.
+    if (isSaleRep()) return [];
     const transitions = {
       pending: ['confirmed', 'cancelled'],
       confirmed: ['shipped', 'cancelled'],

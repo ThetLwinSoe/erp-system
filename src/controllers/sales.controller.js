@@ -263,11 +263,10 @@ class SalesController {
    */
   static async updateStatus(req, res, next) {
     try {
-      // Sale Rep can only update status of their own sales
-      const filter = { ...req.companyFilter };
       if (req.isSaleRep) {
-        filter.userId = req.user.id;
+        return ApiResponse.forbidden(res, 'Sale Rep cannot update sale order status');
       }
+      const filter = { ...req.companyFilter };
       const { status } = req.body;
       const sale = await SalesService.updateSaleStatus(req.params.id, status, filter);
       return ApiResponse.success(res, sale, 'Sale status updated successfully');
@@ -282,11 +281,10 @@ class SalesController {
    */
   static async delete(req, res, next) {
     try {
-      // Sale Rep can only delete their own sales
-      const filter = { ...req.companyFilter };
       if (req.isSaleRep) {
-        filter.userId = req.user.id;
+        return ApiResponse.forbidden(res, 'Sale Rep cannot delete sale orders');
       }
+      const filter = { ...req.companyFilter };
       await SalesService.deleteSale(req.params.id, filter);
       return ApiResponse.success(res, null, 'Sale deleted successfully');
     } catch (error) {
