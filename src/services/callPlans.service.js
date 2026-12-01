@@ -38,7 +38,29 @@ const canApproveCallPlan = (user) =>
   user.role === ROLES.ADMIN ||
   (user.role === ROLES.MANAGER && !!user.callPlanAccess);
 
-const planNumberFor = (planDate, seq) => `CP-${planDate.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+// companyId is embedded here (not just used to scope the count query below) so that two
+// different companies can never produce the same planNumber string - the column's unique
+// constraint is global, not per-company.
+const planNumberFor = (companyId, planDate, seq) => `CP-${companyId}-${planDate.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+
+const MAX_PLAN_NUMBER_ATTEMPTS = 5;
+
+/**
+ * Two concurrent creates for the same company+date can both read the same count and attempt
+ * the same planNumber - retry the whole transaction with a freshly-read count rather than
+ * surfacing the raw unique-constraint violation (which errorHandler.js would still turn into
+ * a clean 409, but there's no reason not to just succeed on retry instead).
+ */
+const withPlanNumberRetry = async (run) => {
+  for (let attempt = 1; attempt <= MAX_PLAN_NUMBER_ATTEMPTS; attempt++) {
+    try {
+      return await sequelize.transaction(run);
+    } catch (err) {
+      const isPlanNumberClash = err.name === 'SequelizeUniqueConstraintError' && err.fields && 'planNumber' in err.fields;
+      if (!isPlanNumberClash || attempt === MAX_PLAN_NUMBER_ATTEMPTS) throw err;
+    }
+  }
+};
 
 /**
  * Resolves and authorizes the user a plan is being created/copied for.
@@ -165,9 +187,9 @@ class CallPlansService {
 
     const status = submit ? CALL_PLAN_STATUS.SUBMITTED : CALL_PLAN_STATUS.DRAFT;
 
-    return sequelize.transaction(async (transaction) => {
+    return withPlanNumberRetry(async (transaction) => {
       const countToday = await CallPlan.count({ where: { companyId, planDate }, transaction });
-      const planNumber = planNumberFor(planDate, countToday + 1);
+      const planNumber = planNumberFor(companyId, planDate, countToday + 1);
 
       const plan = await CallPlan.create(
         {
@@ -322,9 +344,9 @@ class CallPlansService {
     await validatePlanInputs(company, planDate, visits);
     await assertNoExistingPlan(source.companyId, targetUserId, planDate);
 
-    return sequelize.transaction(async (transaction) => {
+    return withPlanNumberRetry(async (transaction) => {
       const countThatDay = await CallPlan.count({ where: { companyId: source.companyId, planDate }, transaction });
-      const planNumber = planNumberFor(planDate, countThatDay + 1);
+      const planNumber = planNumberFor(source.companyId, planDate, countThatDay + 1);
 
       const plan = await CallPlan.create(
         {
@@ -461,6 +483,8 @@ class CallPlansService {
     const clientTime = assertClientTimeValid(company, data.clientTime, plan.planDate);
 
     // Only one open visit per rep at a time - the app should prompt to check out of it first.
+    // Fast pre-check outside any transaction, so the common non-racing case fails without
+    // the overhead of opening one; re-asserted authoritatively inside the transaction below.
     const openVisit = await CallPlanVisit.findOne({
       where: { status: VISIT_STATUS.CHECKED_IN },
       include: [{ model: CallPlan, as: 'callPlan', where: { userId: requestingUser.id }, attributes: [] }],
@@ -475,6 +499,25 @@ class CallPlansService {
     const hasLocation = data.lat != null && data.lng != null;
 
     return sequelize.transaction(async (transaction) => {
+      // Two near-simultaneous check-ins for the same rep would otherwise both pass the
+      // pre-check above (neither's visit is CHECKED_IN yet, so there's no row for a
+      // FOR UPDATE on the open-visit query itself to lock). Lock the rep's own User row
+      // instead - not for its data, just to serialize the two transactions - so the second
+      // one blocks until the first commits, then re-checks and correctly sees it.
+      await User.findOne({ where: { id: requestingUser.id }, lock: transaction.LOCK.UPDATE, transaction });
+
+      const stillOpenVisit = await CallPlanVisit.findOne({
+        where: { status: VISIT_STATUS.CHECKED_IN },
+        include: [{ model: CallPlan, as: 'callPlan', where: { userId: requestingUser.id }, attributes: [] }],
+        transaction,
+      });
+      if (stillOpenVisit) {
+        const error = new Error('You already have an open check-in - check out first');
+        error.statusCode = 409;
+        error.details = { openVisitId: stillOpenVisit.id };
+        throw error;
+      }
+
       await visit.update(
         {
           status: VISIT_STATUS.CHECKED_IN,

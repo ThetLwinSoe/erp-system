@@ -178,8 +178,20 @@ const CreateCallPlan = () => {
         // (clearing the rejection reason), matching CALL_PLAN_TRANSITIONS on the backend.
         if (planStatus === 'rejected') {
           await callPlansAPI.updateStatus(id, 'draft', undefined, params);
+          setPlanStatus('draft');
         }
-        await callPlansAPI.updateStatus(id, 'submitted', undefined, params);
+        try {
+          await callPlansAPI.updateStatus(id, 'submitted', undefined, params);
+        } catch (submitErr) {
+          // The edit above (and, for a rejected plan, the draft transition) already
+          // succeeded - only resubmission failed, leaving a valid draft rather than a
+          // corrupt state. Say so specifically instead of falling through to the generic
+          // save-failed message below, since "resubmit when ready" just means clicking
+          // Submit again on this same page.
+          const { message } = extractApiError(submitErr, 'Resubmitting failed.');
+          setError(`Saved as draft, but ${message} Your edits were kept - click Submit when ready to resubmit.`);
+          return;
+        }
       }
       navigate(isSuperAdmin() && companyId ? `/call-plans/${planId}?companyId=${companyId}` : `/call-plans/${planId}`);
     } catch (err) {

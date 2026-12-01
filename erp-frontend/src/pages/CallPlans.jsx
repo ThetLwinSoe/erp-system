@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { fetchAllPages } from '../utils/fetchAll';
 import Pagination from '../components/common/Pagination';
 import StatusBadge from '../components/common/StatusBadge';
-import { CALL_PLAN_STATUS } from '../utils/constants';
+import { CALL_PLAN_STATUS, CALL_PLAN_STATUS_LABELS } from '../utils/constants';
 
 // Local date (not UTC) as "YYYY-MM-DD", matching planDate's plain-date shape - using
 // toISOString() here would shift the date near midnight depending on the viewer's timezone.
@@ -280,7 +280,7 @@ const CallPlans = () => {
                       <td><code>{plan.planNumber}</code></td>
                       <td>{plan.rep?.name || '-'}</td>
                       <td>{plan.planDate}</td>
-                      <td><StatusBadge status={plan.status} /></td>
+                      <td><StatusBadge status={plan.status} label={CALL_PLAN_STATUS_LABELS[plan.status]} /></td>
                       <td><Badge bg="secondary">{plan.visitCount}</Badge></td>
                       <td>{plan.createdBy?.name || '-'}</td>
                       <td>
@@ -368,7 +368,7 @@ const CallPlans = () => {
                               }}
                             >
                               <div>{p.visitCount} customer{p.visitCount === 1 ? '' : 's'}</div>
-                              <StatusBadge status={p.status} />
+                              <StatusBadge status={p.status} label={CALL_PLAN_STATUS_LABELS[p.status]} />
                             </div>
                           ))}
                           {overflow > 0 && (
@@ -410,7 +410,7 @@ const CallPlans = () => {
               </div>
               <div className="d-flex align-items-center gap-2">
                 <span className="text-muted small">{p.visitCount} customer{p.visitCount === 1 ? '' : 's'}</span>
-                <StatusBadge status={p.status} />
+                <StatusBadge status={p.status} label={CALL_PLAN_STATUS_LABELS[p.status]} />
                 <Button size="sm" variant="outline-info" onClick={() => navigate(viewUrl(p.id))}><FaEye /></Button>
               </div>
             </div>

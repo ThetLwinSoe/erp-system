@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { extractApiError } from '../utils/errorUtils';
 import ErrorAlert from '../components/common/ErrorAlert';
 import StatusBadge from '../components/common/StatusBadge';
+import { CALL_PLAN_STATUS_LABELS } from '../utils/constants';
 
 const maxDateStr = () => {
   const d = new Date();
@@ -120,7 +121,7 @@ const CallPlanDetails = () => {
               <> &middot; {plan.status === 'rejected' ? 'Rejected' : 'Approved'} by: {plan.approvedBy.name}</>
             )}
           </div>
-          <StatusBadge status={plan.status} />
+          <StatusBadge status={plan.status} label={CALL_PLAN_STATUS_LABELS[plan.status]} />
           {plan.rejectionReason && (
             <div className="text-danger mt-2"><strong>Rejection reason:</strong> {plan.rejectionReason}</div>
           )}
