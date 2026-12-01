@@ -36,6 +36,8 @@ const InventoryAdjustment = require('./InventoryAdjustment')(sequelize);
 const InventoryAdjustmentItem = require('./InventoryAdjustmentItem')(sequelize);
 const Payment = require('./Payment')(sequelize);
 const Expense = require('./Expense')(sequelize);
+const CallPlan = require('./CallPlan')(sequelize);
+const CallPlanVisit = require('./CallPlanVisit')(sequelize);
 
 // Define associations
 
@@ -191,6 +193,30 @@ Expense.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
 User.hasMany(Expense, { foreignKey: 'userId', as: 'expenses', onDelete: 'RESTRICT' });
 Expense.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 
+// Company - CallPlan (One-to-Many)
+Company.hasMany(CallPlan, { foreignKey: 'companyId', as: 'callPlans', onDelete: 'RESTRICT' });
+CallPlan.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// User - CallPlan: the rep who executes it, who created it, and who approved/rejected it -
+// three distinct relationships to the same model, so each needs its own alias.
+User.hasMany(CallPlan, { foreignKey: 'userId', as: 'callPlans' });
+CallPlan.belongsTo(User, { foreignKey: 'userId', as: 'rep' });
+CallPlan.belongsTo(User, { foreignKey: 'createdById', as: 'createdBy' });
+CallPlan.belongsTo(User, { foreignKey: 'approvedById', as: 'approvedBy' });
+
+// CallPlan - CallPlanVisit (One-to-Many) - visits belong to the plan, deleted with it.
+CallPlan.hasMany(CallPlanVisit, { foreignKey: 'callPlanId', as: 'visits', onDelete: 'CASCADE' });
+CallPlanVisit.belongsTo(CallPlan, { foreignKey: 'callPlanId', as: 'callPlan' });
+
+// Customer - CallPlanVisit (One-to-Many), RESTRICT like Sale/Purchase: a customer with visit
+// history can't be deleted.
+Customer.hasMany(CallPlanVisit, { foreignKey: 'customerId', as: 'callPlanVisits', onDelete: 'RESTRICT' });
+CallPlanVisit.belongsTo(Customer, { foreignKey: 'customerId', as: 'customer' });
+
+// CallPlanVisit - Sale (One-to-Many) - a sale taken during a visit links back to it (Phase 2).
+CallPlanVisit.hasMany(Sale, { foreignKey: 'callPlanVisitId', as: 'sales' });
+Sale.belongsTo(CallPlanVisit, { foreignKey: 'callPlanVisitId', as: 'callPlanVisit' });
+
 module.exports = {
   sequelize,
   Sequelize,
@@ -211,4 +237,6 @@ module.exports = {
   InventoryAdjustmentItem,
   Payment,
   Expense,
+  CallPlan,
+  CallPlanVisit,
 };

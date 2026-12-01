@@ -36,6 +36,9 @@ import InventoryAdjustmentDetails from './pages/InventoryAdjustmentDetails'
 import CreateInventoryAdjustment from './pages/CreateInventoryAdjustment'
 import Payments from './pages/Payments'
 import Expenses from './pages/Expenses'
+import CallPlans from './pages/CallPlans'
+import CreateCallPlan from './pages/CreateCallPlan'
+import CallPlanDetails from './pages/CallPlanDetails'
 
 function App() {
   const { isAuthenticated } = useAuth()
@@ -83,6 +86,10 @@ function App() {
           <Route path="/reports/expenses" element={<ExpensesReport />} />
           <Route path="/payments" element={<Payments />} />
           <Route path="/expenses" element={<Expenses />} />
+          <Route path="/call-plans" element={<CallPlans />} />
+          <Route path="/call-plans/new" element={<CreateCallPlan />} />
+          <Route path="/call-plans/:id/edit" element={<CreateCallPlan />} />
+          <Route path="/call-plans/:id" element={<CallPlanDetails />} />
         </Route>
       </Route>
 

@@ -18,7 +18,7 @@ import RecordPaymentModal from '../components/common/RecordPaymentModal';
 const SaleDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isSaleRep, canAccessCreditControl } = useAuth();
+  const { user, isSaleRep, canAccessCreditControl, canAccessCallPlan } = useAuth();
   const currency = user?.company?.currency || 'USD';
   const [sale, setSale] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -315,7 +315,15 @@ const SaleDetails = () => {
             <Card.Body>
               <p className="mb-1"><strong>Created:</strong> {new Date(sale.createdAt).toLocaleString()}</p>
               <p className="mb-1"><strong>Created By:</strong> {sale.user?.name}</p>
-              <p className="mb-0"><strong>Last Updated:</strong> {new Date(sale.updatedAt).toLocaleString()}</p>
+              <p className={sale.callPlanVisit && canAccessCallPlan() ? 'mb-1' : 'mb-0'}><strong>Last Updated:</strong> {new Date(sale.updatedAt).toLocaleString()}</p>
+              {sale.callPlanVisit && canAccessCallPlan() && (
+                <p className="mb-0">
+                  <strong>From call plan:</strong>{' '}
+                  <Button variant="link" className="p-0 align-baseline" onClick={() => navigate(`/call-plans/${sale.callPlanVisit.callPlanId}`)}>
+                    {sale.callPlanVisit.callPlan?.planNumber} visit
+                  </Button>
+                </p>
+              )}
             </Card.Body>
           </Card>
 

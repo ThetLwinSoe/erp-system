@@ -13,6 +13,7 @@ const companiesRoutes = require('./companies.routes');
 const inventoryAdjustmentsRoutes = require('./inventoryAdjustments.routes');
 const paymentsRoutes = require('./payments.routes');
 const expensesRoutes = require('./expenses.routes');
+const callPlansRoutes = require('./callPlans.routes');
 
 const router = express.Router();
 
@@ -31,6 +32,7 @@ router.use('/companies', companiesRoutes);
 router.use('/inventory-adjustments', inventoryAdjustmentsRoutes);
 router.use('/payments', paymentsRoutes);
 router.use('/expenses', expensesRoutes);
+router.use('/call-plans', callPlansRoutes);
 
 // API Info
 router.get('/', (req, res) => {
@@ -53,6 +55,7 @@ router.get('/', (req, res) => {
       companies: '/api/companies',
       inventoryAdjustments: '/api/inventory-adjustments',
       payments: '/api/payments',
+      callPlans: '/api/call-plans',
     },
   });
 });

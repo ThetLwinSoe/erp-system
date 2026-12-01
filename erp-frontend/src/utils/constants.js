@@ -68,7 +68,41 @@ export const STATUS_COLORS = {
   completed: 'success',
   unpaid: 'secondary',
   paid: 'success',
+  draft: 'secondary',
+  submitted: 'warning',
+  rejected: 'danger',
+  in_progress: 'primary',
 };
+
+// Call Plan statuses - must match CALL_PLAN_STATUS in src/utils/constants.js on the backend
+export const CALL_PLAN_STATUS = {
+  DRAFT: 'draft',
+  SUBMITTED: 'submitted',
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+  IN_PROGRESS: 'in_progress',
+  COMPLETED: 'completed',
+  CANCELLED: 'cancelled',
+};
+
+export const CALL_PLAN_STATUS_LABELS = {
+  draft: 'Draft',
+  submitted: 'Submitted',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  in_progress: 'In Progress',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+// Visit objectives - must match VISIT_OBJECTIVE in src/utils/constants.js on the backend
+export const VISIT_OBJECTIVES = [
+  { value: 'order', label: 'Order' },
+  { value: 'follow_up', label: 'Follow-up' },
+  { value: 'new_product', label: 'New Product' },
+  { value: 'relationship', label: 'Relationship' },
+  { value: 'other', label: 'Other' },
+];
 
 // Operating expense categories (Expense Tracker) - must match EXPENSE_CATEGORY in src/utils/constants.js on the backend
 export const EXPENSE_CATEGORIES = [

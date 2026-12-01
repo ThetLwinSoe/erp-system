@@ -182,6 +182,17 @@ export const reportsAPI = {
   exportExpensesCSV: (params) => api.get('/reports/expenses/export', { params, responseType: 'text' }),
 };
 
+// Call Plans API
+export const callPlansAPI = {
+  getEligibleReps: (params) => api.get('/call-plans/eligible-reps', { params }),
+  getAll: (params) => api.get('/call-plans', { params }),
+  getById: (id, params) => api.get(`/call-plans/${id}`, { params }),
+  create: (data, params) => api.post('/call-plans', data, { params }),
+  update: (id, data, params) => api.put(`/call-plans/${id}`, data, { params }),
+  updateStatus: (id, status, reason, params) => api.patch(`/call-plans/${id}/status`, { status, reason }, { params }),
+  copy: (id, data, params) => api.post(`/call-plans/${id}/copy`, data, { params }),
+};
+
 // Companies API (Super Admin only)
 export const companiesAPI = {
   getAll: (params) => api.get('/companies', { params }),

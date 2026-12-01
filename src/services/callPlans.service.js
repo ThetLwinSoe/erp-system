@@ -1,0 +1,574 @@
+const { Op } = require('sequelize');
+const { CallPlan, CallPlanVisit, Customer, User, Company, Sale, sequelize } = require('../models');
+const {
+  ROLES,
+  CALL_PLAN_STATUS,
+  CALL_PLAN_TRANSITIONS,
+  CALL_PLAN_MAX_DAYS_AHEAD,
+  CUSTOMER_TYPE,
+  VISIT_STATUS,
+  VISIT_OUTCOME,
+  LOCATION_STATUS,
+  CALL_PLAN_CLIENT_TIME_TOLERANCE_MINUTES,
+} = require('../utils/constants');
+
+const VISIT_CUSTOMER_ATTRS = ['id', 'name', 'customerCode', 'phone', 'address', 'city'];
+
+const fail = (message, statusCode) => {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  throw error;
+};
+
+/**
+ * "Today" for Call Plan purposes (plan date range checks, and later auto-close) is always the
+ * company's own calendar day, never the app server's UTC clock (Render runs UTC, but a tenant
+ * is almost never in UTC).
+ */
+const getCompanyToday = (company) => new Intl.DateTimeFormat('en-CA', { timeZone: company.timezone }).format(new Date());
+
+/**
+ * Only admin/superadmin always get to approve or reject. A manager needs callPlanAccess too
+ * (granted the same way as any other role) - staff and sale_rep can never approve, regardless
+ * of their own callPlanAccess value, since that flag only grants them the ability to run
+ * plans, not to approve others'.
+ */
+const canApproveCallPlan = (user) =>
+  user.role === ROLES.SUPERADMIN ||
+  user.role === ROLES.ADMIN ||
+  (user.role === ROLES.MANAGER && !!user.callPlanAccess);
+
+const planNumberFor = (planDate, seq) => `CP-${planDate.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+
+/**
+ * Resolves and authorizes the user a plan is being created/copied for.
+ * - Sale Rep: always forced to themself, regardless of what was sent.
+ * - Everyone else: defaults to themself when no userId is given; a different target must
+ *   belong to the same company and either be admin or already have callPlanAccess.
+ */
+const resolveTargetUser = async (requestingUser, companyId, userId) => {
+  if (requestingUser.role === ROLES.SALE_REP) {
+    return requestingUser.id;
+  }
+
+  const targetUserId = userId ? parseInt(userId) : requestingUser.id;
+  if (targetUserId === requestingUser.id) {
+    return targetUserId;
+  }
+
+  const target = await User.findOne({ where: { id: targetUserId, companyId } });
+  if (!target) {
+    fail('Target user not found in this company', 404);
+  }
+  if (target.role !== ROLES.ADMIN && !target.callPlanAccess) {
+    fail('That user does not have Call Plan access', 400);
+  }
+  return targetUserId;
+};
+
+/**
+ * Validates planDate is within [today, today + CALL_PLAN_MAX_DAYS_AHEAD] in the company's own
+ * timezone, and that every visit's customer is active, of type customer/both, and belongs to
+ * this company, with no duplicate customer across the plan.
+ */
+const validatePlanInputs = async (company, planDate, visits) => {
+  const today = getCompanyToday(company);
+  const maxDate = new Date(`${today}T00:00:00Z`);
+  maxDate.setUTCDate(maxDate.getUTCDate() + CALL_PLAN_MAX_DAYS_AHEAD);
+  const maxDateStr = maxDate.toISOString().split('T')[0];
+
+  if (planDate < today || planDate > maxDateStr) {
+    fail(`Plan date must be between ${today} and ${maxDateStr}`, 400);
+  }
+
+  const customerIds = [...new Set(visits.map((v) => parseInt(v.customerId)))];
+  const customers = await Customer.findAll({
+    where: {
+      id: customerIds,
+      companyId: company.id,
+      status: 'active',
+      type: { [Op.in]: [CUSTOMER_TYPE.CUSTOMER, CUSTOMER_TYPE.BOTH] },
+    },
+  });
+
+  if (customers.length !== customerIds.length) {
+    fail('One or more customers are invalid, inactive, or not a customer of this company', 400);
+  }
+};
+
+/**
+ * A visit action's clientTime (the device clock at the moment of the action) must be on the
+ * plan's date in the company's own timezone, and no more than a few minutes in the future
+ * (clock drift) - never rejected for being "late" on the same day. Returns the parsed Date.
+ */
+const assertClientTimeValid = (company, clientTime, planDate) => {
+  const parsed = new Date(clientTime);
+  if (isNaN(parsed.getTime())) {
+    fail('Valid clientTime is required', 400);
+  }
+
+  const diffMinutes = (parsed.getTime() - Date.now()) / 60000;
+  if (diffMinutes > CALL_PLAN_CLIENT_TIME_TOLERANCE_MINUTES) {
+    fail('clientTime cannot be in the future', 400);
+  }
+
+  const clientDate = new Intl.DateTimeFormat('en-CA', { timeZone: company.timezone }).format(parsed);
+  if (clientDate !== planDate) {
+    fail('clientTime must be on the plan date', 400);
+  }
+
+  return parsed;
+};
+
+/**
+ * Loads a visit (scoped by companyFilter) with its plan, and checks it's the plan's own rep
+ * acting - execution actions (check-in/out/skip) are never done on someone else's behalf.
+ */
+const loadOwnVisit = async (visitId, companyFilter, requestingUser) => {
+  const visit = await CallPlanVisit.findOne({
+    where: { id: visitId, ...companyFilter },
+    include: [{ model: CallPlan, as: 'callPlan' }],
+  });
+  if (!visit) fail('Visit not found', 404);
+  if (visit.callPlan.userId !== requestingUser.id) {
+    fail('You can only act on your own visits', 403);
+  }
+  return visit;
+};
+
+const assertNoExistingPlan = async (companyId, userId, planDate, excludeId = null) => {
+  const where = { companyId, userId, planDate, status: { [Op.ne]: CALL_PLAN_STATUS.CANCELLED } };
+  if (excludeId) where.id = { [Op.ne]: excludeId };
+  const existing = await CallPlan.findOne({ where });
+  if (existing) {
+    fail(`${existing.status === CALL_PLAN_STATUS.DRAFT ? 'A draft' : 'A'} plan already exists for this rep on ${planDate} (${existing.planNumber})`, 409);
+  }
+};
+
+class CallPlansService {
+  static canApproveCallPlan(user) {
+    return canApproveCallPlan(user);
+  }
+
+  static getCompanyToday(company) {
+    return getCompanyToday(company);
+  }
+
+  static async createCallPlan(requestingUser, companyId, data) {
+    const { planDate, notes, visits, submit } = data;
+    const company = await Company.findByPk(companyId);
+    if (!company) fail('Company not found', 404);
+
+    const targetUserId = await resolveTargetUser(requestingUser, companyId, data.userId);
+    await validatePlanInputs(company, planDate, visits);
+    await assertNoExistingPlan(companyId, targetUserId, planDate);
+
+    const status = submit ? CALL_PLAN_STATUS.SUBMITTED : CALL_PLAN_STATUS.DRAFT;
+
+    return sequelize.transaction(async (transaction) => {
+      const countToday = await CallPlan.count({ where: { companyId, planDate }, transaction });
+      const planNumber = planNumberFor(planDate, countToday + 1);
+
+      const plan = await CallPlan.create(
+        {
+          planNumber,
+          companyId,
+          userId: targetUserId,
+          createdById: requestingUser.id,
+          planDate,
+          status,
+          notes: notes || null,
+          submittedAt: submit ? new Date() : null,
+        },
+        { transaction }
+      );
+
+      await CallPlanVisit.bulkCreate(
+        visits.map((v, index) => ({
+          companyId,
+          callPlanId: plan.id,
+          customerId: parseInt(v.customerId),
+          sequence: index + 1,
+          plannedTime: v.plannedTime || null,
+          objective: v.objective || null,
+        })),
+        { transaction }
+      );
+
+      return plan;
+    });
+  }
+
+  static async updateCallPlan(id, companyFilter, requestingUser, data) {
+    const plan = await CallPlan.findOne({ where: { id, ...companyFilter } });
+    if (!plan) fail('Call plan not found', 404);
+
+    if (![CALL_PLAN_STATUS.DRAFT, CALL_PLAN_STATUS.REJECTED].includes(plan.status)) {
+      fail('Only a draft or rejected plan can be edited', 400);
+    }
+    if (requestingUser.role === ROLES.SALE_REP && plan.userId !== requestingUser.id && plan.createdById !== requestingUser.id) {
+      fail('You can only edit your own plans', 403);
+    }
+
+    const { planDate, notes, visits } = data;
+    const company = await Company.findByPk(plan.companyId);
+    const targetUserId = await resolveTargetUser(requestingUser, plan.companyId, data.userId !== undefined ? data.userId : plan.userId);
+
+    await validatePlanInputs(company, planDate, visits);
+    await assertNoExistingPlan(plan.companyId, targetUserId, planDate, plan.id);
+
+    return sequelize.transaction(async (transaction) => {
+      await plan.update({ userId: targetUserId, planDate, notes: notes || null }, { transaction });
+      await CallPlanVisit.destroy({ where: { callPlanId: plan.id }, transaction });
+      await CallPlanVisit.bulkCreate(
+        visits.map((v, index) => ({
+          companyId: plan.companyId,
+          callPlanId: plan.id,
+          customerId: parseInt(v.customerId),
+          sequence: index + 1,
+          plannedTime: v.plannedTime || null,
+          objective: v.objective || null,
+        })),
+        { transaction }
+      );
+      return plan;
+    });
+  }
+
+  static async updateCallPlanStatus(id, companyFilter, requestingUser, { status, reason }) {
+    const plan = await CallPlan.findOne({ where: { id, ...companyFilter } });
+    if (!plan) fail('Call plan not found', 404);
+
+    const validNext = CALL_PLAN_TRANSITIONS[plan.status] || [];
+    if (!validNext.includes(status)) {
+      fail(`Cannot transition from ${plan.status} to ${status}`, 400);
+    }
+
+    const isOwnPlan = plan.userId === requestingUser.id || plan.createdById === requestingUser.id;
+
+    // "End day" - only the rep running the plan, or an admin/manager with access, may end it.
+    // Any open (checked_in) visit is auto-closed and any never-visited planned stop is marked
+    // missed, atomically with the plan's own status change.
+    if (status === CALL_PLAN_STATUS.COMPLETED) {
+      if (plan.userId !== requestingUser.id && !canApproveCallPlan(requestingUser)) {
+        fail('You cannot end this plan', 403);
+      }
+
+      return sequelize.transaction(async (transaction) => {
+        await CallPlanVisit.update(
+          { status: VISIT_STATUS.COMPLETED, outcome: VISIT_OUTCOME.AUTO_CLOSED, checkOutAt: new Date(), serverCheckOutAt: new Date() },
+          { where: { callPlanId: plan.id, status: VISIT_STATUS.CHECKED_IN }, transaction }
+        );
+        await CallPlanVisit.update(
+          { status: VISIT_STATUS.MISSED },
+          { where: { callPlanId: plan.id, status: VISIT_STATUS.PLANNED }, transaction }
+        );
+        await plan.update({ status: CALL_PLAN_STATUS.COMPLETED, completedAt: new Date() }, { transaction });
+        return plan;
+      });
+    }
+
+    const updates = { status };
+
+    if (status === CALL_PLAN_STATUS.SUBMITTED) {
+      if (requestingUser.role === ROLES.SALE_REP && plan.userId !== requestingUser.id) {
+        fail('You can only submit your own plans', 403);
+      }
+      updates.submittedAt = new Date();
+    } else if (status === CALL_PLAN_STATUS.APPROVED) {
+      if (!canApproveCallPlan(requestingUser)) fail('You cannot approve plans', 403);
+      updates.approvedById = requestingUser.id;
+      updates.approvedAt = new Date();
+    } else if (status === CALL_PLAN_STATUS.REJECTED) {
+      if (!canApproveCallPlan(requestingUser)) fail('You cannot reject plans', 403);
+      if (!reason) fail('A reason is required to reject a plan', 400);
+      updates.approvedById = requestingUser.id;
+      updates.rejectionReason = reason;
+    } else if (status === CALL_PLAN_STATUS.DRAFT) {
+      // rejected -> draft: only the creator or the plan's own rep.
+      if (!isOwnPlan) fail('You cannot edit this plan', 403);
+      updates.rejectionReason = null;
+    } else if (status === CALL_PLAN_STATUS.CANCELLED) {
+      const canManage = canApproveCallPlan(requestingUser);
+      if (!canManage) {
+        if (!isOwnPlan) fail('You cannot cancel this plan', 403);
+        if (plan.status === CALL_PLAN_STATUS.APPROVED) fail('Only an admin or manager can cancel an approved plan', 403);
+      }
+    } else {
+      // in_progress is driven by the first check-in (Phase 2), never set directly here.
+      fail(`Cannot set status to ${status} directly`, 400);
+    }
+
+    await plan.update(updates);
+    return plan;
+  }
+
+  static async copyCallPlan(id, companyFilter, requestingUser, data) {
+    const source = await CallPlan.findOne({
+      where: { id, ...companyFilter },
+      include: [{ model: CallPlanVisit, as: 'visits' }],
+    });
+    if (!source) fail('Call plan not found', 404);
+
+    const { planDate } = data;
+    const company = await Company.findByPk(source.companyId);
+    const targetUserId = await resolveTargetUser(requestingUser, source.companyId, data.userId !== undefined ? data.userId : source.userId);
+
+    const visits = source.visits
+      .slice()
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((v) => ({ customerId: v.customerId, plannedTime: v.plannedTime, objective: v.objective }));
+
+    await validatePlanInputs(company, planDate, visits);
+    await assertNoExistingPlan(source.companyId, targetUserId, planDate);
+
+    return sequelize.transaction(async (transaction) => {
+      const countThatDay = await CallPlan.count({ where: { companyId: source.companyId, planDate }, transaction });
+      const planNumber = planNumberFor(planDate, countThatDay + 1);
+
+      const plan = await CallPlan.create(
+        {
+          planNumber,
+          companyId: source.companyId,
+          userId: targetUserId,
+          createdById: requestingUser.id,
+          planDate,
+          status: CALL_PLAN_STATUS.DRAFT,
+        },
+        { transaction }
+      );
+
+      await CallPlanVisit.bulkCreate(
+        visits.map((v, index) => ({
+          companyId: source.companyId,
+          callPlanId: plan.id,
+          customerId: v.customerId,
+          sequence: index + 1,
+          plannedTime: v.plannedTime,
+          objective: v.objective,
+        })),
+        { transaction }
+      );
+
+      return plan;
+    });
+  }
+
+  /**
+   * The requesting user's own plan for "today" (company timezone), whatever its status -
+   * mobile's home screen renders a status banner for draft/submitted/rejected too, not just
+   * approved/in_progress. null when there is none (every plan for today was cancelled, or
+   * none exists).
+   */
+  static async getTodayPlan(requestingUser, companyFilter) {
+    const companyId = companyFilter.companyId || requestingUser.companyId;
+    const company = await Company.findByPk(companyId);
+    if (!company) fail('Company not found', 404);
+
+    const today = getCompanyToday(company);
+
+    return CallPlan.findOne({
+      where: { ...companyFilter, userId: requestingUser.id, planDate: today, status: { [Op.ne]: CALL_PLAN_STATUS.CANCELLED } },
+      include: [
+        { model: User, as: 'rep', attributes: ['id', 'name'] },
+        {
+          model: CallPlanVisit,
+          as: 'visits',
+          include: [{ model: Customer, as: 'customer', attributes: VISIT_CUSTOMER_ATTRS }],
+        },
+      ],
+      order: [
+        ['id', 'DESC'],
+        [{ model: CallPlanVisit, as: 'visits' }, 'sequence', 'ASC'],
+      ],
+    });
+  }
+
+  /**
+   * Adds an unplanned visit to the rep's own, already-approved/in-progress plan for today.
+   * Deliberately NOT available to a Sale Rep (user correction to the original design: a rep
+   * runs only what was planned and approved; a manager/admin running their own plan keeps it).
+   */
+  static async addUnplannedVisit(id, companyFilter, requestingUser, data) {
+    const plan = await CallPlan.findOne({ where: { id, ...companyFilter } });
+    if (!plan) fail('Call plan not found', 404);
+
+    if (plan.userId !== requestingUser.id) {
+      fail('You can only add visits to your own plan', 403);
+    }
+    if (requestingUser.role === ROLES.SALE_REP) {
+      fail('Sale Rep cannot add an unplanned visit', 403);
+    }
+    if (![CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS].includes(plan.status)) {
+      fail('Visits can only be added to an approved or in-progress plan', 400);
+    }
+
+    const company = await Company.findByPk(plan.companyId);
+    if (plan.planDate !== getCompanyToday(company)) {
+      fail("Unplanned visits can only be added to today's plan", 400);
+    }
+
+    const customer = await Customer.findOne({
+      where: {
+        id: data.customerId,
+        companyId: plan.companyId,
+        status: 'active',
+        type: { [Op.in]: [CUSTOMER_TYPE.CUSTOMER, CUSTOMER_TYPE.BOTH] },
+      },
+    });
+    if (!customer) fail('Customer is invalid, inactive, or not a customer of this company', 400);
+
+    const existing = await CallPlanVisit.findOne({ where: { callPlanId: plan.id, customerId: customer.id } });
+    if (existing) fail('This customer is already in the plan', 409);
+
+    const maxSequence = (await CallPlanVisit.max('sequence', { where: { callPlanId: plan.id } })) || 0;
+
+    const visit = await CallPlanVisit.create({
+      companyId: plan.companyId,
+      callPlanId: plan.id,
+      customerId: customer.id,
+      sequence: maxSequence + 1,
+      objective: data.objective || null,
+      isUnplanned: true,
+      clientUuid: data.clientUuid || null,
+    });
+
+    return CallPlanVisit.findByPk(visit.id, {
+      include: [{ model: Customer, as: 'customer', attributes: VISIT_CUSTOMER_ATTRS }],
+    });
+  }
+
+  /**
+   * Check in to a planned stop: GPS/time are recorded but never block the check-in (Decision
+   * #3 in the design doc) - a missing/denied fix just stores locationStatus='unavailable'.
+   * First check-in of the day moves the plan approved -> in_progress.
+   */
+  static async checkInVisit(visitId, companyFilter, requestingUser, data) {
+    const visit = await loadOwnVisit(visitId, companyFilter, requestingUser);
+    const plan = visit.callPlan;
+
+    if (![CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS].includes(plan.status)) {
+      fail('Plan must be approved or in progress to check in', 400);
+    }
+    if (visit.status !== VISIT_STATUS.PLANNED) {
+      fail(`Cannot check in - visit is already ${visit.status}`, 400);
+    }
+
+    const company = await Company.findByPk(plan.companyId);
+    if (plan.planDate !== getCompanyToday(company)) {
+      fail('Can only check in on the plan date', 400);
+    }
+    const clientTime = assertClientTimeValid(company, data.clientTime, plan.planDate);
+
+    // Only one open visit per rep at a time - the app should prompt to check out of it first.
+    const openVisit = await CallPlanVisit.findOne({
+      where: { status: VISIT_STATUS.CHECKED_IN },
+      include: [{ model: CallPlan, as: 'callPlan', where: { userId: requestingUser.id }, attributes: [] }],
+    });
+    if (openVisit) {
+      const error = new Error('You already have an open check-in - check out first');
+      error.statusCode = 409;
+      error.details = { openVisitId: openVisit.id };
+      throw error;
+    }
+
+    const hasLocation = data.lat != null && data.lng != null;
+
+    return sequelize.transaction(async (transaction) => {
+      await visit.update(
+        {
+          status: VISIT_STATUS.CHECKED_IN,
+          checkInAt: clientTime,
+          checkInLat: hasLocation ? data.lat : null,
+          checkInLng: hasLocation ? data.lng : null,
+          checkInAccuracyM: hasLocation ? (data.accuracyM ?? null) : null,
+          locationStatus: hasLocation ? LOCATION_STATUS.OK : LOCATION_STATUS.UNAVAILABLE,
+          serverCheckInAt: new Date(),
+        },
+        { transaction }
+      );
+
+      if (plan.status === CALL_PLAN_STATUS.APPROVED) {
+        await plan.update({ status: CALL_PLAN_STATUS.IN_PROGRESS, startedAt: new Date() }, { transaction });
+      }
+
+      return visit;
+    });
+  }
+
+  /**
+   * Skip a planned stop (never visited) with a reason - only a visit still in 'planned' can be
+   * skipped; a visit already checked in must be checked out instead.
+   */
+  static async skipVisit(visitId, companyFilter, requestingUser, data) {
+    const visit = await loadOwnVisit(visitId, companyFilter, requestingUser);
+    const plan = visit.callPlan;
+
+    if (![CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS].includes(plan.status)) {
+      fail('Plan must be approved or in progress to skip a visit', 400);
+    }
+    if (visit.status !== VISIT_STATUS.PLANNED) {
+      fail(`Cannot skip - visit is already ${visit.status}`, 400);
+    }
+
+    const company = await Company.findByPk(plan.companyId);
+    if (plan.planDate !== getCompanyToday(company)) {
+      fail('Can only skip a visit on the plan date', 400);
+    }
+    assertClientTimeValid(company, data.clientTime, plan.planDate);
+
+    return sequelize.transaction(async (transaction) => {
+      await visit.update({ status: VISIT_STATUS.SKIPPED, skipReason: data.reason.trim() }, { transaction });
+
+      if (plan.status === CALL_PLAN_STATUS.APPROVED) {
+        await plan.update({ status: CALL_PLAN_STATUS.IN_PROGRESS, startedAt: new Date() }, { transaction });
+      }
+
+      return visit;
+    });
+  }
+
+  /**
+   * Check out of the currently checked-in stop with an outcome. A visit with a linked,
+   * non-cancelled sale defaults to 'order_taken' when no outcome is sent.
+   */
+  static async checkOutVisit(visitId, companyFilter, requestingUser, data) {
+    const visit = await loadOwnVisit(visitId, companyFilter, requestingUser);
+    const plan = visit.callPlan;
+
+    if (visit.status !== VISIT_STATUS.CHECKED_IN) {
+      fail(`Cannot check out - visit is ${visit.status}, not checked in`, 400);
+    }
+
+    const company = await Company.findByPk(plan.companyId);
+    const clientTime = assertClientTimeValid(company, data.clientTime, plan.planDate);
+
+    let outcome = data.outcome;
+    if (!outcome) {
+      const linkedSale = await Sale.findOne({ where: { callPlanVisitId: visit.id, status: { [Op.ne]: 'cancelled' } } });
+      outcome = linkedSale ? VISIT_OUTCOME.ORDER_TAKEN : null;
+    }
+    if (!outcome) fail('An outcome is required to check out', 400);
+    if (outcome === VISIT_OUTCOME.OTHER && !data.notes?.trim()) {
+      fail('Notes are required when the outcome is Other', 400);
+    }
+
+    const hasLocation = data.lat != null && data.lng != null;
+
+    await visit.update({
+      status: VISIT_STATUS.COMPLETED,
+      checkOutAt: clientTime,
+      checkOutLat: hasLocation ? data.lat : null,
+      checkOutLng: hasLocation ? data.lng : null,
+      checkOutAccuracyM: hasLocation ? (data.accuracyM ?? null) : null,
+      locationStatus: hasLocation ? LOCATION_STATUS.OK : (visit.locationStatus || LOCATION_STATUS.UNAVAILABLE),
+      serverCheckOutAt: new Date(),
+      outcome,
+      notes: data.notes?.trim() || visit.notes,
+    });
+
+    return visit;
+  }
+}
+
+module.exports = CallPlansService;

@@ -18,11 +18,12 @@ import {
   FaMoneyBillWave,
   FaFileInvoiceDollar,
   FaCalculator,
+  FaRoute,
 } from 'react-icons/fa';
 import { useAuth } from '../../context/AuthContext';
 
 const Sidebar = () => {
-  const { isAdmin, isSuperAdmin, canAccessInventory, canAccessPurchases, canAccessSalesReturns, canAccessCreditControl, canAccessExpenseTracker } = useAuth();
+  const { isAdmin, isSuperAdmin, canAccessInventory, canAccessPurchases, canAccessSalesReturns, canAccessCreditControl, canAccessExpenseTracker, canAccessCallPlan } = useAuth();
   const location = useLocation();
   const isSalesSection = location.pathname.startsWith('/sales') || location.pathname.startsWith('/customers');
   const isPurchasesSection = location.pathname.startsWith('/purchase') || location.pathname.startsWith('/suppliers');
@@ -114,6 +115,22 @@ const Sidebar = () => {
             </Nav.Link>
           );
         })}
+
+        {/* Call Plans - gated by Call Plan access (company flag + user access/admin role) */}
+        {canAccessCallPlan() && (
+          <Nav.Link
+            as={NavLink}
+            to="/call-plans"
+            className="d-flex align-items-center py-2 text-dark"
+            style={({ isActive }) => ({
+              backgroundColor: isActive ? '#e9ecef' : 'transparent',
+              borderRadius: '5px',
+            })}
+          >
+            <FaRoute className="me-3" />
+            Call Plans
+          </Nav.Link>
+        )}
 
         {/* Inventory Submenu - Hidden for Sale Rep */}
         {canAccessInventory() && (

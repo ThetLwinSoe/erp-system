@@ -163,6 +163,59 @@ const requireExpenseTrackerAccess = async (req, res, next) => {
   }
 };
 
+/**
+ * Call Plan access - same two-knob shape as Credit Control/Expense Tracker:
+ *   1. Company.callPlanEnabled - superadmin-controlled, for the tenant.
+ *   2. User.callPlanAccess - the tenant admin grants this per user.
+ * Admins always pass the per-user half once the company is enabled. Superadmin needs a
+ * company selected and that company's flag on, same as the other two.
+ *
+ * DIFFERENT from Credit Control/Expense Tracker: Sale Rep is NOT hard-excluded here - a Sale
+ * Rep with callPlanAccess=true passes, since reps are the ones who actually run plans.
+ */
+const evaluateCallPlanAccess = async (req) => {
+  const { Company } = require('../models');
+  const isSuperAdmin = req.user.role === ROLES.SUPERADMIN;
+  const companyId = isSuperAdmin ? req.companyFilter?.companyId : req.user.companyId;
+
+  if (!companyId) {
+    return { allowed: false, companyId: null, reason: 'no_company' };
+  }
+
+  const company = await Company.findByPk(companyId);
+
+  if (!company || !company.callPlanEnabled) {
+    return { allowed: false, companyId, reason: 'not_enabled' };
+  }
+
+  if (!isSuperAdmin && req.user.role !== ROLES.ADMIN && !req.user.callPlanAccess) {
+    return { allowed: false, companyId, reason: 'no_user_access' };
+  }
+
+  return { allowed: true, companyId, reason: null };
+};
+
+const CALL_PLAN_ERROR_MESSAGES = {
+  no_company: 'Please select a company to access Call Plan',
+  not_enabled: 'Call Plan is not enabled for this company',
+  no_user_access: "You don't have access to Call Plan",
+};
+
+const requireCallPlanAccess = async (req, res, next) => {
+  try {
+    const { allowed, reason } = await evaluateCallPlanAccess(req);
+
+    if (!allowed) {
+      const message = CALL_PLAN_ERROR_MESSAGES[reason];
+      return reason === 'no_company' ? ApiResponse.badRequest(res, message) : ApiResponse.forbidden(res, message);
+    }
+
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   companyScope,
   getCompanyIdForCreate,
@@ -170,4 +223,6 @@ module.exports = {
   evaluateCreditControlAccess,
   requireExpenseTrackerAccess,
   evaluateExpenseTrackerAccess,
+  requireCallPlanAccess,
+  evaluateCallPlanAccess,
 };

@@ -151,7 +151,7 @@ class CompaniesController {
    */
   static async create(req, res, next) {
     try {
-      const { name, address, phone, email, currency, subscriptionEndDate, creditControlEnabled, expenseTrackerEnabled, adminUser } = req.body;
+      const { name, address, phone, email, currency, subscriptionEndDate, creditControlEnabled, expenseTrackerEnabled, callPlanEnabled, timezone, adminUser } = req.body;
 
       const result = await sequelize.transaction(async (transaction) => {
         const company = await Company.create(
@@ -165,6 +165,8 @@ class CompaniesController {
             subscriptionEndDate: subscriptionEndDate || null,
             creditControlEnabled: creditControlEnabled === true,
             expenseTrackerEnabled: expenseTrackerEnabled === true,
+            callPlanEnabled: callPlanEnabled === true,
+            timezone: timezone || 'Asia/Yangon',
           },
           { transaction }
         );
@@ -242,7 +244,7 @@ class CompaniesController {
         return ApiResponse.notFound(res, 'Company not found');
       }
 
-      const { name, address, phone, email, status, currency, subscriptionEndDate, creditControlEnabled, expenseTrackerEnabled } = req.body;
+      const { name, address, phone, email, status, currency, subscriptionEndDate, creditControlEnabled, expenseTrackerEnabled, callPlanEnabled, timezone } = req.body;
 
       const updates = {};
       if (name !== undefined) updates.name = name;
@@ -254,6 +256,8 @@ class CompaniesController {
       if (subscriptionEndDate !== undefined) updates.subscriptionEndDate = subscriptionEndDate || null;
       if (creditControlEnabled !== undefined) updates.creditControlEnabled = creditControlEnabled === true;
       if (expenseTrackerEnabled !== undefined) updates.expenseTrackerEnabled = expenseTrackerEnabled === true;
+      if (callPlanEnabled !== undefined) updates.callPlanEnabled = callPlanEnabled === true;
+      if (timezone !== undefined) updates.timezone = timezone;
 
       await company.update(updates);
 

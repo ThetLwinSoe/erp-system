@@ -39,6 +39,7 @@ const Users = () => {
     companyId: '',
     creditControlAccess: false,
     expenseTrackerAccess: false,
+    callPlanAccess: false,
   });
 
   // For superadmin, Credit Control availability depends on whichever company
@@ -50,6 +51,7 @@ const Users = () => {
     : user?.company;
   const showCreditControlAccess = !!formCompany?.creditControlEnabled;
   const showExpenseTrackerAccess = !!formCompany?.expenseTrackerEnabled;
+  const showCallPlanAccess = !!formCompany?.callPlanEnabled;
 
   const fetchUsers = async () => {
     try {
@@ -109,6 +111,7 @@ const Users = () => {
         companyId: user.companyId ? String(user.companyId) : '',
         creditControlAccess: !!user.creditControlAccess,
         expenseTrackerAccess: !!user.expenseTrackerAccess,
+        callPlanAccess: !!user.callPlanAccess,
       });
     } else {
       setSelectedUser(null);
@@ -120,6 +123,7 @@ const Users = () => {
         companyId: companies.length > 0 ? String(companies[0].id) : '',
         creditControlAccess: false,
         expenseTrackerAccess: false,
+        callPlanAccess: false,
       });
     }
     setError(null);
@@ -293,6 +297,20 @@ const Users = () => {
                 />
                 <Form.Text className="text-muted">
                   Lets this person record and edit operating expenses. Admins always can.
+                </Form.Text>
+              </Form.Group>
+            )}
+            {showCallPlanAccess && formData.role !== ROLES.ADMIN && (
+              <Form.Group className="mb-3">
+                <Form.Check
+                  type="checkbox"
+                  id="callPlanAccess"
+                  label="Call Plan Access"
+                  checked={formData.callPlanAccess}
+                  onChange={(e) => setFormData({ ...formData, callPlanAccess: e.target.checked })}
+                />
+                <Form.Text className="text-muted">
+                  Lets this person create and run call plans. Admins always can. Can be granted to a Sale Rep.
                 </Form.Text>
               </Form.Group>
             )}

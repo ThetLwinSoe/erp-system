@@ -247,12 +247,25 @@ The frontend will be available at `http://localhost:5173`
 | GET | `/api/reports/purchases` | Get purchases report |
 | GET | `/api/reports/purchases/export` | Export purchases to CSV |
 
+### Call Plans
+Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). Phase 1 (planning) only - check-in/out, GPS, mobile sync and the map/report endpoints land in later phases.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/call-plans` | List call plans (paginated; filters: `dateFrom`, `dateTo`, `userId`, `status`) |
+| GET | `/api/call-plans/:id` | Get a plan with its visits |
+| POST | `/api/call-plans` | Create a plan (`{ userId?, planDate, notes?, visits:[{customerId, plannedTime?, objective?}], submit? }`) |
+| PUT | `/api/call-plans/:id` | Replace a plan's header + visits (draft/rejected only) |
+| PATCH | `/api/call-plans/:id/status` | Submit / approve / reject / back-to-draft / cancel (`{ status, reason? }`) |
+| POST | `/api/call-plans/:id/copy` | Copy a plan's customers onto a new draft for another date (`{ planDate, userId? }`) |
+
 ## User Roles
 
 - **superadmin**: Full access including company management
 - **admin**: Full access to all features within their company
-- **manager**: Access to all business operations
+- **manager**: Access to all business operations; can approve Call Plans when granted access
 - **staff**: Limited access to day-to-day operations
+- **sale_rep**: Restricted to their own sales/customers; can be granted Call Plan access to create and run their own plans (but never approves one)
 
 ## API Response Format
 
