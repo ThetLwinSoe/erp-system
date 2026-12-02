@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { fetchAllPages } from '../utils/fetchAll';
 import Pagination from '../components/common/Pagination';
 import StatusBadge from '../components/common/StatusBadge';
-import { CALL_PLAN_STATUS, CALL_PLAN_STATUS_LABELS } from '../utils/constants';
+import { CALL_PLAN_STATUS, CALL_PLAN_STATUS_LABELS, callPlanRepColor } from '../utils/constants';
 
 // Local date (not UTC) as "YYYY-MM-DD", matching planDate's plain-date shape - using
 // toISOString() here would shift the date near midnight depending on the viewer's timezone.
@@ -17,9 +17,8 @@ const CALL_PLAN_MAX_DAYS_AHEAD = 60;
 
 // A plan's day-cell/legend/popover color is keyed by rep, not status (status is shown as
 // text/badge instead) - so at a glance you can tell which rep owns which days even before
-// reading anything. Cycles deterministically by userId; a qualitative, colorblind-friendly set.
-const REP_COLOR_PALETTE = ['#4e79a7', '#f28e2b', '#e15759', '#76b7b2', '#59a14f', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
-const repColor = (userId) => REP_COLOR_PALETTE[userId % REP_COLOR_PALETTE.length];
+// reading anything.
+const repColor = callPlanRepColor;
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

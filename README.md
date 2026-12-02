@@ -246,14 +246,17 @@ The frontend will be available at `http://localhost:5173`
 | GET | `/api/reports/sales/export` | Export sales to CSV |
 | GET | `/api/reports/purchases` | Get purchases report |
 | GET | `/api/reports/purchases/export` | Export purchases to CSV |
+| GET | `/api/reports/call-plan-performance` | Call Plan KPIs by rep (compliance, strike rate, order value, avg time on site, etc.); gated by Call Plan access, not for Sale Rep |
+| GET | `/api/reports/call-plan-performance/export` | Export Call Plan performance report to CSV |
 
 ### Call Plans
-Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). Phases 1-3 (planning, mobile execution, offline sync) - the map/report endpoints land in Phase 4.
+Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). `/map` and the performance report are restricted to non-Sale-Rep roles (manager/staff with access, admin, superadmin) - Sale Rep's mobile app only ever shows their own day.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/call-plans/eligible-reps` | Users eligible to have a plan created for them (admin, or `callPlanAccess`) |
 | GET | `/api/call-plans/today` | The requesting user's own plan for today (company timezone); `data: null` when none |
+| GET | `/api/call-plans/map` | Plan vs. actual for one day, across the company or one rep (`?date?, userId?`); not for Sale Rep |
 | GET | `/api/call-plans` | List call plans (paginated; filters: `dateFrom`, `dateTo`, `userId`, `status`) |
 | GET | `/api/call-plans/:id` | Get a plan with its visits |
 | POST | `/api/call-plans` | Create a plan (`{ userId?, planDate, notes?, visits:[{customerId, plannedTime?, objective?}], submit? }`) |

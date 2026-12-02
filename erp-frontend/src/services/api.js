@@ -180,6 +180,8 @@ export const reportsAPI = {
   getReportUsers: (params) => api.get('/reports/report-users', { params }),
   getExpensesReport: (params) => api.get('/reports/expenses', { params }),
   exportExpensesCSV: (params) => api.get('/reports/expenses/export', { params, responseType: 'text' }),
+  getCallPlanPerformanceReport: (params) => api.get('/reports/call-plan-performance', { params }),
+  exportCallPlanPerformanceCSV: (params) => api.get('/reports/call-plan-performance/export', { params, responseType: 'text' }),
 };
 
 // Call Plans API
@@ -187,6 +189,7 @@ export const callPlansAPI = {
   getEligibleReps: (params) => api.get('/call-plans/eligible-reps', { params }),
   getAll: (params) => api.get('/call-plans', { params }),
   getById: (id, params) => api.get(`/call-plans/${id}`, { params }),
+  getMap: (params) => api.get('/call-plans/map', { params }),
   create: (data, params) => api.post('/call-plans', data, { params }),
   update: (id, data, params) => api.put(`/call-plans/${id}`, data, { params }),
   updateStatus: (id, status, reason, params) => api.patch(`/call-plans/${id}/status`, { status, reason }, { params }),

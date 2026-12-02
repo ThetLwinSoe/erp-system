@@ -742,6 +742,80 @@ class CallPlansService {
     return results;
   }
 
+  /**
+   * Plan-vs-actual map data for a single day (Phase 4). One row per visit across every rep
+   * (or one rep, via userId) with a plan that date, carrying enough to place/colour/order a
+   * marker and show its popup - sequence is the visit's ACTUAL order (by check-in time, visits
+   * never checked in sort last by their planned sequence), not the planned sequence, since the
+   * map shows what happened, not what was planned.
+   */
+  static async getMapData(companyFilter, requestingUser, { date, userId }) {
+    const companyId = companyFilter.companyId || requestingUser.companyId;
+    const company = await Company.findByPk(companyId);
+    if (!company) fail('Company not found', 404);
+
+    await CallPlansService.closeStalePlans(company);
+
+    const planDate = date || getCompanyToday(company);
+
+    const whereClause = { ...companyFilter, planDate, status: { [Op.ne]: CALL_PLAN_STATUS.CANCELLED } };
+    if (userId) whereClause.userId = parseInt(userId);
+
+    const plans = await CallPlan.findAll({
+      where: whereClause,
+      include: [
+        { model: User, as: 'rep', attributes: ['id', 'name'] },
+        {
+          model: CallPlanVisit,
+          as: 'visits',
+          include: [
+            { model: Customer, as: 'customer', attributes: ['id', 'name', 'customerCode'] },
+            { model: Sale, as: 'sales', attributes: ['id', 'total', 'status'] },
+          ],
+        },
+      ],
+    });
+
+    const rows = [];
+    for (const plan of plans) {
+      const visits = plan.visits
+        .slice()
+        .sort((a, b) => {
+          // Actual order: by check-in time when present, else fall back to planned sequence
+          // (keeps never-visited stops in a stable, sensible position in the side list).
+          if (a.checkInAt && b.checkInAt) return new Date(a.checkInAt) - new Date(b.checkInAt);
+          if (a.checkInAt) return -1;
+          if (b.checkInAt) return 1;
+          return a.sequence - b.sequence;
+        });
+
+      visits.forEach((visit, index) => {
+        const salesTotal = (visit.sales || [])
+          .filter((s) => s.status !== 'cancelled')
+          .reduce((sum, s) => sum + parseFloat(s.total || 0), 0);
+
+        rows.push({
+          visitId: visit.id,
+          rep: { id: plan.userId, name: plan.rep?.name || 'Unknown' },
+          customer: visit.customer ? { id: visit.customer.id, name: visit.customer.name, customerCode: visit.customer.customerCode } : null,
+          plannedSequence: visit.sequence,
+          actualSequence: visit.checkInAt ? index + 1 : null,
+          status: visit.status,
+          isUnplanned: visit.isUnplanned,
+          checkInAt: visit.checkInAt,
+          checkInLat: visit.checkInLat,
+          checkInLng: visit.checkInLng,
+          checkOutAt: visit.checkOutAt,
+          outcome: visit.outcome,
+          locationStatus: visit.locationStatus,
+          salesTotal,
+        });
+      });
+    }
+
+    return { planDate, visits: rows };
+  }
+
   static async runSyncAction(type, { visitId, callPlanId, payload, clientUuid }, companyFilter, requestingUser) {
     switch (type) {
       case 'check_in':

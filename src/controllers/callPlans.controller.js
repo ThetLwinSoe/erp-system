@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { CallPlan, CallPlanVisit, User, Customer } = require('../models');
+const { CallPlan, CallPlanVisit, User, Customer, Sale } = require('../models');
 const CallPlansService = require('../services/callPlans.service');
 const ApiResponse = require('../utils/apiResponse');
 const { PAGINATION, CALL_PLAN_STATUS } = require('../utils/constants');
@@ -105,7 +105,10 @@ class CallPlansController {
           {
             model: CallPlanVisit,
             as: 'visits',
-            include: [{ model: Customer, as: 'customer', attributes: ['id', 'name', 'customerCode', 'phone', 'address', 'city'] }],
+            include: [
+              { model: Customer, as: 'customer', attributes: ['id', 'name', 'customerCode', 'phone', 'address', 'city'] },
+              { model: Sale, as: 'sales', attributes: ['id', 'orderNumber', 'total', 'status'] },
+            ],
           },
         ],
         order: [[{ model: CallPlanVisit, as: 'visits' }, 'sequence', 'ASC']],
@@ -242,6 +245,20 @@ class CallPlansController {
     try {
       const visit = await CallPlansService.skipVisit(req.params.visitId, req.companyFilter, req.user, req.body);
       return ApiResponse.success(res, visit, 'Visit skipped');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Plan vs. actual map data for one day across the company (or one rep) - Phase 4.
+   * GET /api/call-plans/map
+   * Query params: date (default company "today"), userId
+   */
+  static async getMap(req, res, next) {
+    try {
+      const result = await CallPlansService.getMapData(req.companyFilter, req.user, req.query);
+      return ApiResponse.success(res, result);
     } catch (error) {
       next(error);
     }

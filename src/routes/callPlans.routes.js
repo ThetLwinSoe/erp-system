@@ -1,6 +1,6 @@
 const express = require('express');
 const CallPlansController = require('../controllers/callPlans.controller');
-const { authenticate, checkSaleRep } = require('../middleware/auth');
+const { authenticate, checkSaleRep, restrictSaleRep } = require('../middleware/auth');
 const { companyScope, requireCallPlanAccess } = require('../middleware/companyScope');
 const { callPlanValidation, paginationValidation } = require('../middleware/validate');
 
@@ -13,10 +13,12 @@ router.use(companyScope);
 router.use(requireCallPlanAccess);
 router.use(checkSaleRep);
 
-// /map is Phase 4. /eligible-reps and /today must come before /:id so Express doesn't match
-// them as an :id param.
+// /eligible-reps, /today and /map must come before /:id so Express doesn't match them as an
+// :id param. /map is restrictSaleRep-only (Phase 4) - the role matrix has Map/Reports as a
+// manager/staff/admin/superadmin view, never a Sale Rep one (mobile only shows their own day).
 router.get('/eligible-reps', CallPlansController.getEligibleReps);
 router.get('/today', CallPlansController.getToday);
+router.get('/map', restrictSaleRep, CallPlansController.getMap);
 router.get('/', paginationValidation, CallPlansController.getAll);
 router.post('/', callPlanValidation.create, CallPlansController.create);
 router.post('/sync', callPlanValidation.sync, CallPlansController.sync);

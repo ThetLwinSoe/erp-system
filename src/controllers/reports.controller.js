@@ -1,8 +1,9 @@
-const { Sale, SaleItem, SalesReturn, SalesReturnItem, Purchase, PurchaseItem, PurchaseReturn, PurchaseReturnItem, Customer, User, Product, InventoryAdjustment, InventoryAdjustmentItem, Company, Expense, sequelize } = require('../models');
+const { Sale, SaleItem, SalesReturn, SalesReturnItem, Purchase, PurchaseItem, PurchaseReturn, PurchaseReturnItem, Customer, User, Product, InventoryAdjustment, InventoryAdjustmentItem, Company, Expense, CallPlan, CallPlanVisit, sequelize } = require('../models');
 const ApiResponse = require('../utils/apiResponse');
 const { toCSV } = require('../utils/csv');
 const { Op } = require('sequelize');
-const { ROLES, CUSTOMER_TYPE } = require('../utils/constants');
+const { ROLES, CUSTOMER_TYPE, CALL_PLAN_STATUS, VISIT_STATUS, VISIT_OUTCOME, LOCATION_STATUS } = require('../utils/constants');
+const CallPlansService = require('../services/callPlans.service');
 
 class ReportsController {
   /**
@@ -1474,6 +1475,226 @@ class ReportsController {
 
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename=expenses-report-${Date.now()}.csv`);
+      return res.send(csvContent);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Call Plan performance KPIs (design doc §11), by rep, for [startDate, endDate] on planDate.
+   * "Approved+" below means a plan that was at least approved (approved/in_progress/completed) -
+   * a draft/submitted/rejected plan whose date falls in range contributes to totalPlans but has
+   * no planned-visit/compliance data, same as closeStalePlans only ever touching approved+ plans.
+   */
+  static async _computeCallPlanPerformanceReport(companyFilter, { startDate, endDate, userId }) {
+    const whereClause = { ...companyFilter, planDate: { [Op.gte]: startDate, [Op.lte]: endDate }, status: { [Op.ne]: CALL_PLAN_STATUS.CANCELLED } };
+    if (userId) whereClause.userId = parseInt(userId);
+
+    const plans = await CallPlan.findAll({
+      where: whereClause,
+      include: [
+        { model: User, as: 'rep', attributes: ['id', 'name'] },
+        {
+          model: CallPlanVisit,
+          as: 'visits',
+          include: [{ model: Sale, as: 'sales', attributes: ['id', 'total', 'status'] }],
+        },
+      ],
+    });
+
+    const byRepMap = {};
+    const outcomeCounts = {};
+    const skipReasonCounts = {};
+    const totals = {
+      totalPlans: 0, plannedVisits: 0, plannedCompleted: 0, completedVisits: 0,
+      strikeHits: 0, orderValue: 0, unplannedVisits: 0, skipped: 0, missed: 0, noGpsCount: 0,
+      timeOnSiteMinutes: 0, timeOnSiteSamples: 0, customerIds: new Set(),
+    };
+
+    const minutesBetween = (a, b) => (new Date(b) - new Date(a)) / 60000;
+    const APPROVED_PLUS = [CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS, CALL_PLAN_STATUS.COMPLETED];
+
+    for (const plan of plans) {
+      if (!byRepMap[plan.userId]) {
+        byRepMap[plan.userId] = {
+          userId: plan.userId, repName: plan.rep?.name || 'Unknown',
+          totalPlans: 0, approvedPlans: 0, rejectedPlans: 0,
+          plannedVisits: 0, plannedCompleted: 0, unplannedVisits: 0,
+          skipped: 0, missed: 0, completedVisits: 0, strikeHits: 0, orderValue: 0,
+          noGpsCount: 0, timeOnSiteMinutes: 0, timeOnSiteSamples: 0, customerIds: new Set(),
+        };
+      }
+      const rep = byRepMap[plan.userId];
+      rep.totalPlans += 1;
+      totals.totalPlans += 1;
+      if (APPROVED_PLUS.includes(plan.status)) rep.approvedPlans += 1;
+      if (plan.status === CALL_PLAN_STATUS.REJECTED) rep.rejectedPlans += 1;
+
+      const planIsApprovedPlus = APPROVED_PLUS.includes(plan.status);
+
+      for (const visit of plan.visits) {
+        if (!visit.isUnplanned && planIsApprovedPlus) {
+          rep.plannedVisits += 1;
+          totals.plannedVisits += 1;
+          if (visit.status === VISIT_STATUS.COMPLETED) {
+            rep.plannedCompleted += 1;
+            totals.plannedCompleted += 1;
+          }
+        }
+        if (visit.isUnplanned) {
+          rep.unplannedVisits += 1;
+          totals.unplannedVisits += 1;
+        }
+        if (visit.status === VISIT_STATUS.SKIPPED) {
+          rep.skipped += 1;
+          totals.skipped += 1;
+          const reason = visit.skipReason || 'Other';
+          skipReasonCounts[reason] = (skipReasonCounts[reason] || 0) + 1;
+        }
+        if (visit.status === VISIT_STATUS.MISSED) {
+          rep.missed += 1;
+          totals.missed += 1;
+        }
+        if ([VISIT_STATUS.CHECKED_IN, VISIT_STATUS.COMPLETED].includes(visit.status) && visit.locationStatus === LOCATION_STATUS.UNAVAILABLE) {
+          rep.noGpsCount += 1;
+          totals.noGpsCount += 1;
+        }
+
+        if (visit.status === VISIT_STATUS.COMPLETED) {
+          rep.completedVisits += 1;
+          totals.completedVisits += 1;
+          rep.customerIds.add(visit.customerId);
+          totals.customerIds.add(visit.customerId);
+          if (visit.outcome) outcomeCounts[visit.outcome] = (outcomeCounts[visit.outcome] || 0) + 1;
+
+          const nonCancelledSales = (visit.sales || []).filter((s) => s.status !== 'cancelled');
+          if (nonCancelledSales.length > 0) {
+            rep.strikeHits += 1;
+            totals.strikeHits += 1;
+          }
+          const visitOrderValue = nonCancelledSales.reduce((sum, s) => sum + parseFloat(s.total || 0), 0);
+          rep.orderValue += visitOrderValue;
+          totals.orderValue += visitOrderValue;
+
+          if (visit.outcome !== VISIT_OUTCOME.AUTO_CLOSED && visit.checkInAt && visit.checkOutAt) {
+            const minutes = minutesBetween(visit.checkInAt, visit.checkOutAt);
+            rep.timeOnSiteMinutes += minutes;
+            rep.timeOnSiteSamples += 1;
+            totals.timeOnSiteMinutes += minutes;
+            totals.timeOnSiteSamples += 1;
+          }
+        }
+      }
+    }
+
+    const byRep = Object.values(byRepMap)
+      .map((rep) => ({
+        userId: rep.userId,
+        repName: rep.repName,
+        totalPlans: rep.totalPlans,
+        approvedPlans: rep.approvedPlans,
+        rejectedPlans: rep.rejectedPlans,
+        plannedVisits: rep.plannedVisits,
+        plannedCompleted: rep.plannedCompleted,
+        compliance: rep.plannedVisits > 0 ? rep.plannedCompleted / rep.plannedVisits : 0,
+        unplannedVisits: rep.unplannedVisits,
+        skipped: rep.skipped,
+        missed: rep.missed,
+        completedVisits: rep.completedVisits,
+        strikeRate: rep.completedVisits > 0 ? rep.strikeHits / rep.completedVisits : 0,
+        orderValue: rep.orderValue,
+        avgOrderValuePerCall: rep.completedVisits > 0 ? rep.orderValue / rep.completedVisits : 0,
+        customersCovered: rep.customerIds.size,
+        avgTimeOnSiteMinutes: rep.timeOnSiteSamples > 0 ? rep.timeOnSiteMinutes / rep.timeOnSiteSamples : null,
+        noGpsCount: rep.noGpsCount,
+      }))
+      .sort((a, b) => a.repName.localeCompare(b.repName));
+
+    const summary = {
+      totalPlans: totals.totalPlans,
+      plannedVisits: totals.plannedVisits,
+      compliance: totals.plannedVisits > 0 ? totals.plannedCompleted / totals.plannedVisits : 0,
+      completedVisits: totals.completedVisits,
+      strikeRate: totals.completedVisits > 0 ? totals.strikeHits / totals.completedVisits : 0,
+      orderValue: totals.orderValue,
+      avgOrderValuePerCall: totals.completedVisits > 0 ? totals.orderValue / totals.completedVisits : 0,
+      customersCovered: totals.customerIds.size,
+      avgTimeOnSiteMinutes: totals.timeOnSiteSamples > 0 ? totals.timeOnSiteMinutes / totals.timeOnSiteSamples : null,
+      noGpsCount: totals.noGpsCount,
+      unplannedVisits: totals.unplannedVisits,
+      skipped: totals.skipped,
+      missed: totals.missed,
+      outcomeCounts: Object.entries(outcomeCounts).map(([outcome, count]) => ({ outcome, count })).sort((a, b) => b.count - a.count),
+      skipReasonCounts: Object.entries(skipReasonCounts).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
+    };
+
+    return { summary, byRep };
+  }
+
+  /**
+   * Get Call Plan performance report
+   * GET /api/reports/call-plan-performance
+   * Query params: startDate, endDate, userId
+   */
+  static async getCallPlanPerformanceReport(req, res, next) {
+    try {
+      if (req.user.role === ROLES.SUPERADMIN && !req.query.companyId) {
+        return ApiResponse.badRequest(res, 'Please select a company to generate this report');
+      }
+      await CallPlansService.closeStalePlansForRequest(req.companyFilter, req.user);
+      const { startDate, endDate, userId } = req.query;
+      const result = await ReportsController._computeCallPlanPerformanceReport(req.companyFilter, { startDate, endDate, userId });
+      return ApiResponse.success(res, result, 'Call plan performance report retrieved successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Export Call Plan performance report to CSV
+   * GET /api/reports/call-plan-performance/export
+   * Query params: startDate, endDate, userId
+   */
+  static async exportCallPlanPerformanceReport(req, res, next) {
+    try {
+      if (req.user.role === ROLES.SUPERADMIN && !req.query.companyId) {
+        return ApiResponse.badRequest(res, 'Please select a company to generate this report');
+      }
+      await CallPlansService.closeStalePlansForRequest(req.companyFilter, req.user);
+      const { startDate, endDate, userId } = req.query;
+      const { summary, byRep } = await ReportsController._computeCallPlanPerformanceReport(req.companyFilter, { startDate, endDate, userId });
+
+      const pct = (n) => `${(n * 100).toFixed(1)}%`;
+      const fmt = (n) => parseFloat(n || 0).toFixed(2);
+
+      const summaryLines = [
+        'Call Plan Performance Report',
+        `Period,${startDate} to ${endDate}`,
+        `Generated,${new Date().toISOString().split('T')[0]}`,
+        '',
+        `Total Plans,${summary.totalPlans}`,
+        `Plan Compliance,${pct(summary.compliance)}`,
+        `Strike Rate,${pct(summary.strikeRate)}`,
+        `Order Value,${fmt(summary.orderValue)}`,
+        `Avg Order Value per Call,${fmt(summary.avgOrderValuePerCall)}`,
+        `Avg Time on Site (min),${summary.avgTimeOnSiteMinutes != null ? summary.avgTimeOnSiteMinutes.toFixed(1) : 'N/A'}`,
+        `Customers Covered,${summary.customersCovered}`,
+        `No-GPS Check-ins,${summary.noGpsCount}`,
+        '',
+        'By Rep',
+      ].join('\n');
+
+      const headers = ['Rep', 'Plans', 'Planned Visits', 'Compliance', 'Strike Rate', 'Order Value', 'Avg/Call', 'Unplanned', 'Skipped', 'Missed', 'No GPS', 'Customers Covered'];
+      const rows = byRep.map((r) => [
+        r.repName, r.totalPlans, r.plannedVisits, pct(r.compliance), pct(r.strikeRate),
+        fmt(r.orderValue), fmt(r.avgOrderValuePerCall), r.unplannedVisits, r.skipped, r.missed, r.noGpsCount, r.customersCovered,
+      ]);
+
+      const csvContent = `${summaryLines}\n${toCSV(headers, rows)}`;
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename=call-plan-performance-${Date.now()}.csv`);
       return res.send(csvContent);
     } catch (error) {
       next(error);

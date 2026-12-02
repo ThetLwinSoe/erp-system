@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Row, Col, Card, Table, Alert, Spinner } from 'react-bootstrap';
-import { FaUsers, FaBoxes, FaShoppingCart, FaExclamationTriangle } from 'react-icons/fa';
-import { customersAPI, productsAPI, salesAPI, inventoryAPI } from '../services/api';
+import { Row, Col, Card, Table, Alert, Spinner, Badge } from 'react-bootstrap';
+import { FaUsers, FaBoxes, FaShoppingCart, FaExclamationTriangle, FaRoute } from 'react-icons/fa';
+import { Link } from 'react-router-dom';
+import { customersAPI, productsAPI, salesAPI, inventoryAPI, callPlansAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+
+// Local date (not UTC), matching planDate's plain-date shape.
+const toDateStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const StatCard = ({ title, value, icon: Icon, color }) => (
   <Card className="h-100">
@@ -18,6 +23,11 @@ const StatCard = ({ title, value, icon: Icon, color }) => (
 );
 
 const Dashboard = () => {
+  const { isSaleRep, canAccessCallPlan } = useAuth();
+  // Map/Reports is never a Sale Rep view (role matrix) - this card is for approvers/managers
+  // watching the day unfold, not for the rep running it (mobile already shows them their own day).
+  const showCallPlanCard = canAccessCallPlan() && !isSaleRep();
+
   const [stats, setStats] = useState({
     customers: 0,
     suppliers: 0,
@@ -27,6 +37,7 @@ const Dashboard = () => {
     lowStockUnavailable: false,
   });
   const [loading, setLoading] = useState(true);
+  const [callPlanSummary, setCallPlanSummary] = useState(null);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -56,6 +67,32 @@ const Dashboard = () => {
 
     fetchStats();
   }, []);
+
+  useEffect(() => {
+    if (!showCallPlanCard) return;
+
+    const today = toDateStr(new Date());
+
+    const fetchCallPlanSummary = async () => {
+      const [pendingRes, todayRes] = await Promise.allSettled([
+        callPlansAPI.getAll({ status: 'submitted', limit: 1 }),
+        callPlansAPI.getAll({ dateFrom: today, dateTo: today, limit: 100 }),
+      ]);
+
+      const pendingApproval = pendingRes.status === 'fulfilled' ? (pendingRes.value.data.pagination?.total || 0) : 0;
+      const todayPlans = todayRes.status === 'fulfilled' ? (todayRes.value.data.data || []) : [];
+
+      setCallPlanSummary({
+        pendingApproval,
+        totalToday: todayPlans.length,
+        inProgress: todayPlans.filter((p) => p.status === 'in_progress').length,
+        completed: todayPlans.filter((p) => p.status === 'completed').length,
+        approvedNotStarted: todayPlans.filter((p) => p.status === 'approved').length,
+      });
+    };
+
+    fetchCallPlanSummary();
+  }, [showCallPlanCard]);
 
   if (loading) {
     return (
@@ -91,6 +128,28 @@ const Dashboard = () => {
           />
         </Col>
       </Row>
+
+      {showCallPlanCard && callPlanSummary && (
+        <Card className="mb-4">
+          <Card.Header>
+            <FaRoute className="me-2" />
+            Today's Calls
+          </Card.Header>
+          <Card.Body className="d-flex justify-content-between align-items-center flex-wrap gap-3">
+            <div>
+              {callPlanSummary.pendingApproval > 0 && (
+                <Badge bg="warning" text="dark" className="me-2">{callPlanSummary.pendingApproval} pending approval</Badge>
+              )}
+              <span className="text-muted">
+                {callPlanSummary.totalToday === 0
+                  ? 'No call plans for today.'
+                  : `${callPlanSummary.inProgress} in progress · ${callPlanSummary.completed} completed · ${callPlanSummary.approvedNotStarted} not started`}
+              </span>
+            </div>
+            <Link to="/call-plans" className="btn btn-sm btn-outline-primary">View Call Plans</Link>
+          </Card.Body>
+        </Card>
+      )}
 
       {stats.lowStock.length > 0 && (
         <Card>
