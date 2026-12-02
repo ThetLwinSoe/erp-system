@@ -74,20 +74,25 @@ const Dashboard = () => {
     const today = toDateStr(new Date());
 
     const fetchCallPlanSummary = async () => {
-      const [pendingRes, todayRes] = await Promise.allSettled([
+      // Each count reads pagination.total from a limit:1 request rather than counting a
+      // capped row list, so none of these silently undercount once a company has more than
+      // one page of call plans active on a single day.
+      const [pendingRes, totalRes, inProgressRes, completedRes, approvedRes] = await Promise.allSettled([
         callPlansAPI.getAll({ status: 'submitted', limit: 1 }),
-        callPlansAPI.getAll({ dateFrom: today, dateTo: today, limit: 100 }),
+        callPlansAPI.getAll({ dateFrom: today, dateTo: today, limit: 1 }),
+        callPlansAPI.getAll({ dateFrom: today, dateTo: today, status: 'in_progress', limit: 1 }),
+        callPlansAPI.getAll({ dateFrom: today, dateTo: today, status: 'completed', limit: 1 }),
+        callPlansAPI.getAll({ dateFrom: today, dateTo: today, status: 'approved', limit: 1 }),
       ]);
 
-      const pendingApproval = pendingRes.status === 'fulfilled' ? (pendingRes.value.data.pagination?.total || 0) : 0;
-      const todayPlans = todayRes.status === 'fulfilled' ? (todayRes.value.data.data || []) : [];
+      const total = (res) => (res.status === 'fulfilled' ? (res.value.data.pagination?.total || 0) : 0);
 
       setCallPlanSummary({
-        pendingApproval,
-        totalToday: todayPlans.length,
-        inProgress: todayPlans.filter((p) => p.status === 'in_progress').length,
-        completed: todayPlans.filter((p) => p.status === 'completed').length,
-        approvedNotStarted: todayPlans.filter((p) => p.status === 'approved').length,
+        pendingApproval: total(pendingRes),
+        totalToday: total(totalRes),
+        inProgress: total(inProgressRes),
+        completed: total(completedRes),
+        approvedNotStarted: total(approvedRes),
       });
     };
 
