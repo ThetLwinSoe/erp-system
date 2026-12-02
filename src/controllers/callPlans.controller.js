@@ -34,6 +34,8 @@ class CallPlansController {
    */
   static async getAll(req, res, next) {
     try {
+      await CallPlansService.closeStalePlansForRequest(req.companyFilter, req.user);
+
       const page = parseInt(req.query.page) || PAGINATION.DEFAULT_PAGE;
       const limit = Math.min(parseInt(req.query.limit) || PAGINATION.DEFAULT_LIMIT, PAGINATION.MAX_LIMIT);
       const offset = (page - 1) * limit;
@@ -240,6 +242,19 @@ class CallPlansController {
     try {
       const visit = await CallPlansService.skipVisit(req.params.visitId, req.companyFilter, req.user, req.body);
       return ApiResponse.success(res, visit, 'Visit skipped');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Batch replay of offline actions queued by the mobile app (Phase 3).
+   * POST /api/call-plans/sync
+   */
+  static async sync(req, res, next) {
+    try {
+      const results = await CallPlansService.processSyncActions(req.user, req.companyFilter, req.body.actions);
+      return ApiResponse.success(res, results, 'Synced');
     } catch (error) {
       next(error);
     }

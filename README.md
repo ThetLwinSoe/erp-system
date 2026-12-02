@@ -248,16 +248,25 @@ The frontend will be available at `http://localhost:5173`
 | GET | `/api/reports/purchases/export` | Export purchases to CSV |
 
 ### Call Plans
-Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). Phase 1 (planning) only - check-in/out, GPS, mobile sync and the map/report endpoints land in later phases.
+Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). Phases 1-3 (planning, mobile execution, offline sync) - the map/report endpoints land in Phase 4.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| GET | `/api/call-plans/eligible-reps` | Users eligible to have a plan created for them (admin, or `callPlanAccess`) |
+| GET | `/api/call-plans/today` | The requesting user's own plan for today (company timezone); `data: null` when none |
 | GET | `/api/call-plans` | List call plans (paginated; filters: `dateFrom`, `dateTo`, `userId`, `status`) |
 | GET | `/api/call-plans/:id` | Get a plan with its visits |
 | POST | `/api/call-plans` | Create a plan (`{ userId?, planDate, notes?, visits:[{customerId, plannedTime?, objective?}], submit? }`) |
 | PUT | `/api/call-plans/:id` | Replace a plan's header + visits (draft/rejected only) |
-| PATCH | `/api/call-plans/:id/status` | Submit / approve / reject / back-to-draft / cancel (`{ status, reason? }`) |
+| PATCH | `/api/call-plans/:id/status` | Submit / approve / reject / back-to-draft / cancel / complete ("End day") (`{ status, reason? }`) |
 | POST | `/api/call-plans/:id/copy` | Copy a plan's customers onto a new draft for another date (`{ planDate, userId? }`) |
+| POST | `/api/call-plans/:id/visits` | Add an unplanned visit to today's approved/in-progress plan (`{ customerId, objective?, clientUuid? }`) |
+| POST | `/api/call-plans/visits/:visitId/check-in` | Check in to a planned stop (`{ clientTime, lat?, lng?, accuracyM?, locationStatus? }`); GPS never blocks the check-in |
+| POST | `/api/call-plans/visits/:visitId/check-out` | Check out with an outcome (`{ clientTime, outcome?, notes?, lat?, lng?, accuracyM?, locationStatus? }`) |
+| POST | `/api/call-plans/visits/:visitId/skip` | Skip a planned stop with a reason (`{ clientTime, reason }`) |
+| POST | `/api/call-plans/sync` | Batch replay of offline actions queued by the mobile app, idempotent by each action's `clientUuid` (`{ actions: [{ clientUuid, type, visitId?, callPlanId?, payload }] }`) |
+
+A plan whose date has passed without the rep ending the day is auto-closed lazily (open visit → `completed`/`auto_closed`, planned → `missed`, plan → `completed`) the next time anyone in the company hits `GET /today` or `GET /api/call-plans`; `src/scripts/closeCallPlans.js` is a manual safety net for a company nobody queries that day.
 
 ## User Roles
 

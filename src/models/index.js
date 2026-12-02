@@ -38,6 +38,7 @@ const Payment = require('./Payment')(sequelize);
 const Expense = require('./Expense')(sequelize);
 const CallPlan = require('./CallPlan')(sequelize);
 const CallPlanVisit = require('./CallPlanVisit')(sequelize);
+const CallPlanSyncLog = require('./CallPlanSyncLog')(sequelize);
 
 // Define associations
 
@@ -217,6 +218,12 @@ CallPlanVisit.belongsTo(Customer, { foreignKey: 'customerId', as: 'customer' });
 CallPlanVisit.hasMany(Sale, { foreignKey: 'callPlanVisitId', as: 'sales' });
 Sale.belongsTo(CallPlanVisit, { foreignKey: 'callPlanVisitId', as: 'callPlanVisit' });
 
+// Company - CallPlanSyncLog (One-to-Many) - offline sync idempotency records (Phase 3).
+Company.hasMany(CallPlanSyncLog, { foreignKey: 'companyId', as: 'callPlanSyncLogs', onDelete: 'RESTRICT' });
+CallPlanSyncLog.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+CallPlanVisit.hasMany(CallPlanSyncLog, { foreignKey: 'visitId', as: 'syncLogs' });
+CallPlanSyncLog.belongsTo(CallPlanVisit, { foreignKey: 'visitId', as: 'visit' });
+
 module.exports = {
   sequelize,
   Sequelize,
@@ -239,4 +246,5 @@ module.exports = {
   Expense,
   CallPlan,
   CallPlanVisit,
+  CallPlanSyncLog,
 };

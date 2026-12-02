@@ -1,6 +1,6 @@
 const { validationResult, body, param, query } = require('express-validator');
 const ApiResponse = require('../utils/apiResponse');
-const { ROLES, ORDER_STATUS, PURCHASE_STATUS, ADJUSTMENT_TYPE, COMPANY_STATUS, REPORT_MAX_DATE_RANGE_DAYS, EXPENSE_CATEGORY, CALL_PLAN_STATUS, VISIT_OBJECTIVE, VISIT_OUTCOME, LOCATION_STATUS, CALL_PLAN_MAX_VISITS } = require('../utils/constants');
+const { ROLES, ORDER_STATUS, PURCHASE_STATUS, ADJUSTMENT_TYPE, COMPANY_STATUS, REPORT_MAX_DATE_RANGE_DAYS, EXPENSE_CATEGORY, CALL_PLAN_STATUS, VISIT_OBJECTIVE, VISIT_OUTCOME, LOCATION_STATUS, CALL_PLAN_MAX_VISITS, CALL_PLAN_SYNC_ACTION_TYPES, CALL_PLAN_SYNC_MAX_ACTIONS } = require('../utils/constants');
 
 /**
  * Validation result handler
@@ -507,6 +507,30 @@ const callPlanValidation = {
     param('visitId').isInt().withMessage('Valid visit ID is required'),
     body('reason').trim().notEmpty().withMessage('A reason is required to skip a visit'),
     body('clientTime').isISO8601().withMessage('Valid clientTime is required'),
+    handleValidation,
+  ],
+  // Phase 3 (offline sync) - each action's own payload fields are validated by the
+  // single-action endpoint it's replayed through (see callPlans.service.js), not here.
+  sync: [
+    body('actions').isArray({ min: 1, max: CALL_PLAN_SYNC_MAX_ACTIONS }).withMessage(`Between 1 and ${CALL_PLAN_SYNC_MAX_ACTIONS} actions are required`),
+    body('actions.*.clientUuid').isUUID().withMessage('Valid clientUuid is required for every action'),
+    body('actions.*.type').isIn(CALL_PLAN_SYNC_ACTION_TYPES).withMessage('Invalid action type'),
+    body('actions.*.payload').optional().isObject().withMessage('payload must be an object'),
+    body('actions').custom((actions) => {
+      for (const action of actions || []) {
+        if (['check_in', 'check_out', 'skip'].includes(action.type) && !Number.isInteger(action.visitId)) {
+          throw new Error(`visitId is required for a ${action.type} action`);
+        }
+        if (action.type === 'add_visit' && !Number.isInteger(action.callPlanId)) {
+          throw new Error('callPlanId is required for an add_visit action');
+        }
+      }
+      const uuids = (actions || []).map((a) => a.clientUuid);
+      if (new Set(uuids).size !== uuids.length) {
+        throw new Error('Each action must have a unique clientUuid');
+      }
+      return true;
+    }),
     handleValidation,
   ],
 };

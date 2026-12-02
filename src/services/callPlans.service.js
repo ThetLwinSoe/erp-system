@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { CallPlan, CallPlanVisit, Customer, User, Company, Sale, sequelize } = require('../models');
+const { CallPlan, CallPlanVisit, CallPlanSyncLog, Customer, User, Company, Sale, sequelize } = require('../models');
 const {
   ROLES,
   CALL_PLAN_STATUS,
@@ -18,6 +18,24 @@ const fail = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   throw error;
+};
+
+/**
+ * "End day" - any open (checked_in) visit is auto-closed and any never-visited planned stop
+ * is marked missed, atomically with the plan's own status change. Shared by the rep's manual
+ * "End day" action (updateCallPlanStatus) and the lazy auto-close of plans whose date has
+ * already passed without one (closeStalePlans).
+ */
+const completePlanAtomically = async (plan, transaction) => {
+  await CallPlanVisit.update(
+    { status: VISIT_STATUS.COMPLETED, outcome: VISIT_OUTCOME.AUTO_CLOSED, checkOutAt: new Date(), serverCheckOutAt: new Date() },
+    { where: { callPlanId: plan.id, status: VISIT_STATUS.CHECKED_IN }, transaction }
+  );
+  await CallPlanVisit.update(
+    { status: VISIT_STATUS.MISSED },
+    { where: { callPlanId: plan.id, status: VISIT_STATUS.PLANNED }, transaction }
+  );
+  await plan.update({ status: CALL_PLAN_STATUS.COMPLETED, completedAt: new Date() }, { transaction });
 };
 
 /**
@@ -277,15 +295,7 @@ class CallPlansService {
       }
 
       return sequelize.transaction(async (transaction) => {
-        await CallPlanVisit.update(
-          { status: VISIT_STATUS.COMPLETED, outcome: VISIT_OUTCOME.AUTO_CLOSED, checkOutAt: new Date(), serverCheckOutAt: new Date() },
-          { where: { callPlanId: plan.id, status: VISIT_STATUS.CHECKED_IN }, transaction }
-        );
-        await CallPlanVisit.update(
-          { status: VISIT_STATUS.MISSED },
-          { where: { callPlanId: plan.id, status: VISIT_STATUS.PLANNED }, transaction }
-        );
-        await plan.update({ status: CALL_PLAN_STATUS.COMPLETED, completedAt: new Date() }, { transaction });
+        await completePlanAtomically(plan, transaction);
         return plan;
       });
     }
@@ -387,6 +397,8 @@ class CallPlansService {
     const company = await Company.findByPk(companyId);
     if (!company) fail('Company not found', 404);
 
+    await CallPlansService.closeStalePlans(company);
+
     const today = getCompanyToday(company);
 
     return CallPlan.findOne({
@@ -404,6 +416,44 @@ class CallPlansService {
         [{ model: CallPlanVisit, as: 'visits' }, 'sequence', 'ASC'],
       ],
     });
+  }
+
+  /**
+   * Auto-closes every plan in the company whose date has already passed without the rep
+   * ending the day (edge case #3 in the design doc). Only approved/in_progress plans are
+   * affected - a draft/submitted/rejected plan whose date passed just stays in that status,
+   * there's nothing to auto-run for it. Called lazily (see closeStalePlansForRequest) from
+   * every call-plan list/today request, plus the optional src/scripts/closeCallPlans.js
+   * safety net for a company nobody happens to query on a given day.
+   */
+  static async closeStalePlans(company) {
+    const today = getCompanyToday(company);
+    const stalePlans = await CallPlan.findAll({
+      where: {
+        companyId: company.id,
+        planDate: { [Op.lt]: today },
+        status: { [Op.in]: [CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS] },
+      },
+    });
+
+    for (const plan of stalePlans) {
+      await sequelize.transaction((transaction) => completePlanAtomically(plan, transaction));
+    }
+  }
+
+  /**
+   * Resolves the single company a list-style request is scoped to and lazily auto-closes its
+   * stale plans - skipped when no single company is resolvable (superadmin's unscoped
+   * cross-company view has no one "today" to compute against).
+   */
+  static async closeStalePlansForRequest(companyFilter, requestingUser) {
+    const companyId = companyFilter.companyId || requestingUser.companyId;
+    if (!companyId) return;
+
+    const company = await Company.findByPk(companyId);
+    if (!company) return;
+
+    await CallPlansService.closeStalePlans(company);
   }
 
   /**
@@ -428,6 +478,18 @@ class CallPlansService {
     const company = await Company.findByPk(plan.companyId);
     if (plan.planDate !== getCompanyToday(company)) {
       fail("Unplanned visits can only be added to today's plan", 400);
+    }
+
+    // Idempotent replay (offline sync, Phase 3): the device may resend this exact action
+    // because it never saw the first response, even though the visit was actually created -
+    // return that same visit instead of failing the "already in the plan" / unique-clientUuid
+    // check below as if it were a genuine new attempt.
+    if (data.clientUuid) {
+      const replay = await CallPlanVisit.findOne({
+        where: { callPlanId: plan.id, clientUuid: data.clientUuid },
+        include: [{ model: Customer, as: 'customer', attributes: VISIT_CUSTOMER_ATTRS }],
+      });
+      if (replay) return replay;
     }
 
     const customer = await Customer.findOne({
@@ -611,6 +673,60 @@ class CallPlansService {
     });
 
     return visit;
+  }
+
+  /**
+   * Replays a batch of offline actions queued by the mobile app (Phase 3), in the order the
+   * device queued them. Each action runs in its own try/catch so one failure doesn't abort
+   * the rest of the batch - a later action can legitimately depend on an earlier one in the
+   * same batch (e.g. check-in then check-out of the same visit).
+   *
+   * Idempotent by clientUuid via call_plan_sync_log: a replayed action (the device queued it
+   * again because it never saw the first response) returns the original result instead of
+   * being reprocessed - this matters because check_in/check_out/skip mutate an existing visit
+   * by id and would otherwise fail validation ("already checked in") on the second attempt
+   * even though the first one actually succeeded. add_visit has its own, visit-row-level
+   * idempotency check too (see addUnplannedVisit).
+   */
+  static async processSyncActions(requestingUser, companyFilter, actions) {
+    const companyId = companyFilter.companyId || requestingUser.companyId;
+    const results = [];
+
+    for (const action of actions) {
+      const { clientUuid, type, visitId, callPlanId, payload = {} } = action;
+
+      const logged = await CallPlanSyncLog.findOne({ where: { clientUuid } });
+      if (logged) {
+        results.push({ clientUuid, ...logged.resultJson });
+        continue;
+      }
+
+      try {
+        const visit = await CallPlansService.runSyncAction(type, { visitId, callPlanId, payload, clientUuid }, companyFilter, requestingUser);
+        const result = { ok: true, visitId: visit.id };
+        await CallPlanSyncLog.create({ companyId, clientUuid, actionType: type, visitId: visit.id, resultJson: result });
+        results.push({ clientUuid, ...result });
+      } catch (error) {
+        results.push({ clientUuid, ok: false, message: error.message });
+      }
+    }
+
+    return results;
+  }
+
+  static async runSyncAction(type, { visitId, callPlanId, payload, clientUuid }, companyFilter, requestingUser) {
+    switch (type) {
+      case 'check_in':
+        return CallPlansService.checkInVisit(visitId, companyFilter, requestingUser, payload);
+      case 'check_out':
+        return CallPlansService.checkOutVisit(visitId, companyFilter, requestingUser, payload);
+      case 'skip':
+        return CallPlansService.skipVisit(visitId, companyFilter, requestingUser, payload);
+      case 'add_visit':
+        return CallPlansService.addUnplannedVisit(callPlanId, companyFilter, requestingUser, { ...payload, clientUuid });
+      default:
+        fail(`Unknown sync action type: ${type}`, 400);
+    }
   }
 }
 

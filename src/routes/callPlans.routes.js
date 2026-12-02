@@ -13,12 +13,13 @@ router.use(companyScope);
 router.use(requireCallPlanAccess);
 router.use(checkSaleRep);
 
-// /sync and /map are Phase 3/4. /eligible-reps and /today must come before /:id so Express
-// doesn't match them as an :id param.
+// /map is Phase 4. /eligible-reps and /today must come before /:id so Express doesn't match
+// them as an :id param.
 router.get('/eligible-reps', CallPlansController.getEligibleReps);
 router.get('/today', CallPlansController.getToday);
 router.get('/', paginationValidation, CallPlansController.getAll);
 router.post('/', callPlanValidation.create, CallPlansController.create);
+router.post('/sync', callPlanValidation.sync, CallPlansController.sync);
 
 // Visit-level execution actions (Phase 2) - path starts with "visits", so it never collides
 // with "/:id/...".

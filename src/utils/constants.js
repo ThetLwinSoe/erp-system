@@ -160,6 +160,11 @@ module.exports = {
   CALL_PLAN_MAX_DAYS_AHEAD: 60,
   CALL_PLAN_MAX_VISITS: 50,
 
+  // Offline action types the mobile app can queue and replay via POST /call-plans/sync
+  // (Phase 3) - each one maps to an existing single-action endpoint/service method.
+  CALL_PLAN_SYNC_ACTION_TYPES: ['check_in', 'check_out', 'skip', 'add_visit'],
+  CALL_PLAN_SYNC_MAX_ACTIONS: 100,
+
   // How far in the future a visit's clientTime may be, to tolerate device clock drift
   CALL_PLAN_CLIENT_TIME_TOLERANCE_MINUTES: 5,
 
