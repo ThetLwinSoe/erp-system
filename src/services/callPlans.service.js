@@ -27,6 +27,10 @@ const fail = (message, statusCode) => {
  * already passed without one (closeStalePlans).
  */
 const completePlanAtomically = async (plan, transaction) => {
+  // Lock the rep's own User row (not for its data, just to serialize) so this can never race
+  // a concurrent checkOutVisit for the same rep - see the matching lock there.
+  await User.findOne({ where: { id: plan.userId }, lock: transaction.LOCK.UPDATE, transaction });
+
   await CallPlanVisit.update(
     { status: VISIT_STATUS.COMPLETED, outcome: VISIT_OUTCOME.AUTO_CLOSED, checkOutAt: new Date(), serverCheckOutAt: new Date() },
     { where: { callPlanId: plan.id, status: VISIT_STATUS.CHECKED_IN }, transaction }
@@ -660,19 +664,34 @@ class CallPlansService {
 
     const hasLocation = data.lat != null && data.lng != null;
 
-    await visit.update({
-      status: VISIT_STATUS.COMPLETED,
-      checkOutAt: clientTime,
-      checkOutLat: hasLocation ? data.lat : null,
-      checkOutLng: hasLocation ? data.lng : null,
-      checkOutAccuracyM: hasLocation ? (data.accuracyM ?? null) : null,
-      locationStatus: hasLocation ? LOCATION_STATUS.OK : (visit.locationStatus || LOCATION_STATUS.UNAVAILABLE),
-      serverCheckOutAt: new Date(),
-      outcome,
-      notes: data.notes?.trim() || visit.notes,
-    });
+    return sequelize.transaction(async (transaction) => {
+      // Same convention as checkInVisit's own race fix - lock the rep's own User row so this
+      // can never race a concurrent closeStalePlans sweep auto-closing this same visit right
+      // at the plan-date boundary.
+      await User.findOne({ where: { id: requestingUser.id }, lock: transaction.LOCK.UPDATE, transaction });
 
-    return visit;
+      await visit.reload({ transaction });
+      if (visit.status !== VISIT_STATUS.CHECKED_IN) {
+        fail(`This visit was already closed (now ${visit.status}) - refresh to see its current state`, 409);
+      }
+
+      await visit.update(
+        {
+          status: VISIT_STATUS.COMPLETED,
+          checkOutAt: clientTime,
+          checkOutLat: hasLocation ? data.lat : null,
+          checkOutLng: hasLocation ? data.lng : null,
+          checkOutAccuracyM: hasLocation ? (data.accuracyM ?? null) : null,
+          locationStatus: hasLocation ? LOCATION_STATUS.OK : (visit.locationStatus || LOCATION_STATUS.UNAVAILABLE),
+          serverCheckOutAt: new Date(),
+          outcome,
+          notes: data.notes?.trim() || visit.notes,
+        },
+        { transaction }
+      );
+
+      return visit;
+    });
   }
 
   /**
@@ -707,7 +726,16 @@ class CallPlansService {
         await CallPlanSyncLog.create({ companyId, clientUuid, actionType: type, visitId: visit.id, resultJson: result });
         results.push({ clientUuid, ...result });
       } catch (error) {
-        results.push({ clientUuid, ok: false, message: error.message });
+        // Same operational/non-operational split errorHandler.js uses: a fail()-thrown error
+        // (has .statusCode) carries a safe, intentional message - anything else (e.g. a race
+        // on add_visit's clientUuid losing to the unique constraint) is logged server-side and
+        // never echoed back raw.
+        if (error.statusCode) {
+          results.push({ clientUuid, ok: false, message: error.message });
+        } else {
+          console.error('Sync action failed:', error);
+          results.push({ clientUuid, ok: false, message: 'This action could not be processed' });
+        }
       }
     }
 

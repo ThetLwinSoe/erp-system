@@ -509,22 +509,65 @@ const callPlanValidation = {
     body('clientTime').isISO8601().withMessage('Valid clientTime is required'),
     handleValidation,
   ],
-  // Phase 3 (offline sync) - each action's own payload fields are validated by the
-  // single-action endpoint it's replayed through (see callPlans.service.js), not here.
+  // Phase 3 (offline sync) - each action's payload is validated here with the same field rules
+  // as the single-action endpoint it's replayed through (checkIn/checkOut/skip/addVisit above),
+  // since processSyncActions calls the service methods directly and so never runs those chains.
   sync: [
     body('actions').isArray({ min: 1, max: CALL_PLAN_SYNC_MAX_ACTIONS }).withMessage(`Between 1 and ${CALL_PLAN_SYNC_MAX_ACTIONS} actions are required`),
     body('actions.*.clientUuid').isUUID().withMessage('Valid clientUuid is required for every action'),
     body('actions.*.type').isIn(CALL_PLAN_SYNC_ACTION_TYPES).withMessage('Invalid action type'),
     body('actions.*.payload').optional().isObject().withMessage('payload must be an object'),
     body('actions').custom((actions) => {
+      const isFloatInRange = (v, min, max) => typeof v === 'number' && !Number.isNaN(v) && v >= min && v <= max;
+
       for (const action of actions || []) {
-        if (['check_in', 'check_out', 'skip'].includes(action.type) && !Number.isInteger(action.visitId)) {
-          throw new Error(`visitId is required for a ${action.type} action`);
+        const { type, payload = {} } = action;
+
+        if (['check_in', 'check_out', 'skip'].includes(type) && !Number.isInteger(action.visitId)) {
+          throw new Error(`visitId is required for a ${type} action`);
         }
-        if (action.type === 'add_visit' && !Number.isInteger(action.callPlanId)) {
+        if (type === 'add_visit' && !Number.isInteger(action.callPlanId)) {
           throw new Error('callPlanId is required for an add_visit action');
         }
+
+        if (['check_in', 'check_out', 'skip'].includes(type)) {
+          if (!payload.clientTime || isNaN(new Date(payload.clientTime).getTime())) {
+            throw new Error(`A valid clientTime is required for a ${type} action`);
+          }
+        }
+        if (['check_in', 'check_out'].includes(type)) {
+          if (payload.lat != null && !isFloatInRange(payload.lat, -90, 90)) {
+            throw new Error(`Invalid latitude for a ${type} action`);
+          }
+          if (payload.lng != null && !isFloatInRange(payload.lng, -180, 180)) {
+            throw new Error(`Invalid longitude for a ${type} action`);
+          }
+          if (payload.accuracyM != null && !(Number.isInteger(payload.accuracyM) && payload.accuracyM >= 0)) {
+            throw new Error(`Invalid accuracy for a ${type} action`);
+          }
+          if (payload.locationStatus != null && !Object.values(LOCATION_STATUS).includes(payload.locationStatus)) {
+            throw new Error(`Invalid locationStatus for a ${type} action`);
+          }
+        }
+        if (type === 'check_out' && payload.outcome != null) {
+          const allowedOutcomes = Object.values(VISIT_OUTCOME).filter((v) => v !== VISIT_OUTCOME.AUTO_CLOSED);
+          if (!allowedOutcomes.includes(payload.outcome)) {
+            throw new Error('Invalid outcome for a check_out action');
+          }
+        }
+        if (type === 'skip' && !(typeof payload.reason === 'string' && payload.reason.trim())) {
+          throw new Error('A reason is required for a skip action');
+        }
+        if (type === 'add_visit') {
+          if (!Number.isInteger(payload.customerId)) {
+            throw new Error('A valid customerId is required for an add_visit action');
+          }
+          if (payload.objective != null && !Object.values(VISIT_OBJECTIVE).includes(payload.objective)) {
+            throw new Error('Invalid objective for an add_visit action');
+          }
+        }
       }
+
       const uuids = (actions || []).map((a) => a.clientUuid);
       if (new Set(uuids).size !== uuids.length) {
         throw new Error('Each action must have a unique clientUuid');
