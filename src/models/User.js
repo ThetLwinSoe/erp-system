@@ -51,6 +51,13 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: false,
       },
+      // Unlike creditControlAccess/expenseTrackerAccess, this one CAN be granted to a
+      // Sale Rep - see evaluateCallPlanAccess in middleware/companyScope.js.
+      callPlanAccess: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
       // Last "Direct sale" choice made when creating a sales order (migration 011).
       directSalesEnabled: {
         type: DataTypes.BOOLEAN,

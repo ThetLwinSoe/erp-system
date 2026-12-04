@@ -208,9 +208,15 @@ class SalesController {
         return ApiResponse.forbidden(res, 'Direct sales are not available for your role');
       }
 
+      // A Sale Rep with Call Plan access must take orders from a checked-in visit, not
+      // the free-form flow - mirrors canAccessCallPlan (erp-frontend AuthContext.jsx) /
+      // evaluateCallPlanAccess (companyScope.js).
+      const requireCallPlanVisit = !!req.isSaleRep && !!req.user.callPlanAccess && !!req.user.company?.callPlanEnabled;
+
       const sale = await SalesService.createSale(req.user.id, req.body, companyId, {
         directSale,
         rememberChoice: !req.isSaleRep,
+        requireCallPlanVisit,
       });
       return ApiResponse.created(res, sale, 'Sale created successfully');
     } catch (error) {

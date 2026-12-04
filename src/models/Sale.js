@@ -78,6 +78,16 @@ module.exports = (sequelize) => {
           key: 'id',
         },
       },
+      // Set when this sale was taken during a Call Plan visit (Phase 2). NULL for every
+      // ordinary sale.
+      callPlanVisitId: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: {
+          model: 'call_plan_visits',
+          key: 'id',
+        },
+      },
     },
     {
       tableName: 'sales',

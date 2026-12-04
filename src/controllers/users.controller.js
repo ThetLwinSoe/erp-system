@@ -68,7 +68,7 @@ class UsersController {
    */
   static async create(req, res, next) {
     try {
-      const { name, email, password, role, creditControlAccess, expenseTrackerAccess } = req.body;
+      const { name, email, password, role, creditControlAccess, expenseTrackerAccess, callPlanAccess } = req.body;
 
       // Prevent creating superadmin through API
       if (role === ROLES.SUPERADMIN) {
@@ -94,6 +94,7 @@ class UsersController {
         role: role || ROLES.STAFF,
         creditControlAccess: creditControlAccess === true,
         expenseTrackerAccess: expenseTrackerAccess === true,
+        callPlanAccess: callPlanAccess === true,
         companyId,
       });
 
@@ -156,7 +157,7 @@ class UsersController {
         return ApiResponse.notFound(res, 'User not found');
       }
 
-      const { name, email, role, password, companyId, creditControlAccess, expenseTrackerAccess } = req.body;
+      const { name, email, role, password, companyId, creditControlAccess, expenseTrackerAccess, callPlanAccess } = req.body;
       const updates = {};
 
       // Prevent changing role to superadmin
@@ -170,6 +171,7 @@ class UsersController {
       if (password) updates.password = password;
       if (creditControlAccess !== undefined) updates.creditControlAccess = creditControlAccess === true;
       if (expenseTrackerAccess !== undefined) updates.expenseTrackerAccess = expenseTrackerAccess === true;
+      if (callPlanAccess !== undefined) updates.callPlanAccess = callPlanAccess === true;
 
       // Only superadmin can change companyId
       if (companyId && req.user.role === ROLES.SUPERADMIN) {

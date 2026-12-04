@@ -18,11 +18,15 @@ import {
   FaMoneyBillWave,
   FaFileInvoiceDollar,
   FaCalculator,
+  FaRoute,
 } from 'react-icons/fa';
 import { useAuth } from '../../context/AuthContext';
 
 const Sidebar = () => {
-  const { isAdmin, isSuperAdmin, canAccessInventory, canAccessPurchases, canAccessSalesReturns, canAccessCreditControl, canAccessExpenseTracker } = useAuth();
+  const { isAdmin, isSuperAdmin, isSaleRep, canAccessInventory, canAccessPurchases, canAccessSalesReturns, canAccessCreditControl, canAccessExpenseTracker, canAccessCallPlan } = useAuth();
+  // Map/Reports are never a Sale Rep view (role matrix) - a rep with callPlanAccess only ever
+  // runs their own day on mobile, so the web Map board and performance report stay hidden.
+  const canAccessCallPlanMap = canAccessCallPlan() && !isSaleRep();
   const location = useLocation();
   const isSalesSection = location.pathname.startsWith('/sales') || location.pathname.startsWith('/customers');
   const isPurchasesSection = location.pathname.startsWith('/purchase') || location.pathname.startsWith('/suppliers');
@@ -34,6 +38,7 @@ const Sidebar = () => {
   const [purchasesOpen, setPurchasesOpen] = useState(isPurchasesSection);
   const [accountingOpen, setAccountingOpen] = useState(isAccountingSection);
   const [reportsOpen, setReportsOpen] = useState(location.pathname.startsWith('/reports'));
+  const [callPlansOpen, setCallPlansOpen] = useState(location.pathname.startsWith('/call-plans'));
 
   const menuItems = [
     { path: '/', icon: FaTachometerAlt, label: 'Dashboard' },
@@ -72,6 +77,7 @@ const Sidebar = () => {
     { path: '/reports/purchases', label: 'Purchases Report', requiresPurchases: true },
     { path: '/reports/profit-loss', label: 'Profit & Loss', requiresPurchases: true },
     { path: '/reports/expenses', label: 'Expenses Report', requiresExpenseTracker: true },
+    { path: '/reports/call-plan-performance', label: 'Call Plan Report', requiresCallPlanMap: true },
   ];
 
   // Filter sales items for sale_rep (no sales returns)
@@ -88,6 +94,7 @@ const Sidebar = () => {
   const filteredReportItems = reportItems.filter(item => {
     if (item.requiresPurchases && !canAccessPurchases()) return false;
     if (item.requiresExpenseTracker && !canAccessExpenseTracker()) return false;
+    if (item.requiresCallPlanMap && !canAccessCallPlanMap) return false;
     return true;
   });
 
@@ -114,6 +121,58 @@ const Sidebar = () => {
             </Nav.Link>
           );
         })}
+
+        {/* Call Plans - gated by Call Plan access (company flag + user access/admin role).
+            Map is its own sub-item, hidden for Sale Rep (role matrix: Map/Reports is never a
+            Sale Rep view - mobile only ever shows their own day). */}
+        {canAccessCallPlan() && (
+          <>
+            <Nav.Link
+              className="d-flex align-items-center justify-content-between py-2 text-dark"
+              onClick={() => setCallPlansOpen(!callPlansOpen)}
+              style={{
+                backgroundColor: location.pathname.startsWith('/call-plans') ? '#e9ecef' : 'transparent',
+                borderRadius: '5px',
+                cursor: 'pointer',
+              }}
+            >
+              <span className="d-flex align-items-center">
+                <FaRoute className="me-3" />
+                Call Plans
+              </span>
+              {callPlansOpen ? <FaChevronDown size={12} /> : <FaChevronRight size={12} />}
+            </Nav.Link>
+            <Collapse in={callPlansOpen}>
+              <div>
+                <Nav.Link
+                  as={NavLink}
+                  to="/call-plans"
+                  end
+                  className="d-flex align-items-center py-2 text-dark ps-4"
+                  style={({ isActive }) => ({
+                    backgroundColor: isActive ? '#e9ecef' : 'transparent',
+                    borderRadius: '5px',
+                  })}
+                >
+                  Plans
+                </Nav.Link>
+                {canAccessCallPlanMap && (
+                  <Nav.Link
+                    as={NavLink}
+                    to="/call-plans/map"
+                    className="d-flex align-items-center py-2 text-dark ps-4"
+                    style={({ isActive }) => ({
+                      backgroundColor: isActive ? '#e9ecef' : 'transparent',
+                      borderRadius: '5px',
+                    })}
+                  >
+                    Map
+                  </Nav.Link>
+                )}
+              </div>
+            </Collapse>
+          </>
+        )}
 
         {/* Inventory Submenu - Hidden for Sale Rep */}
         {canAccessInventory() && (

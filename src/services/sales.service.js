@@ -1,6 +1,6 @@
-const { Sale, SaleItem, Product, Customer, User, Payment, sequelize } = require('../models');
+const { Sale, SaleItem, Product, Customer, User, Payment, CallPlan, CallPlanVisit, sequelize } = require('../models');
 const InventoryService = require('./inventory.service');
-const { ORDER_STATUS } = require('../utils/constants');
+const { ORDER_STATUS, VISIT_STATUS } = require('../utils/constants');
 
 class SalesService {
   /**
@@ -13,8 +13,14 @@ class SalesService {
    * Both are decided by the controller (Sale Rep never gets directSale or a remembered choice).
    */
   static async createSale(userId, saleData, companyId, options = {}) {
-    const { customerId, items, tax = 0, discountPercent = 0, notes } = saleData;
-    const { directSale = false, rememberChoice = false } = options;
+    const { customerId, items, tax = 0, discountPercent = 0, notes, callPlanVisitId } = saleData;
+    const { directSale = false, rememberChoice = false, requireCallPlanVisit = false } = options;
+
+    if (requireCallPlanVisit && !callPlanVisitId) {
+      const error = new Error('Check in to a customer on your call plan before creating an order');
+      error.statusCode = 403;
+      throw error;
+    }
 
     // Validate customer exists and belongs to the same company
     const customer = await Customer.findOne({
@@ -90,6 +96,22 @@ class SalesService {
 
     // Create sale and items in transaction
     const result = await sequelize.transaction(async (transaction) => {
+      // Taken during a Call Plan visit (Phase 2): the visit must be this user's own,
+      // currently-checked-in stop for this same customer - re-checked inside the
+      // transaction so a race with check-out/skip can't link a stale visit.
+      if (callPlanVisitId) {
+        const visit = await CallPlanVisit.findOne({
+          where: { id: callPlanVisitId, companyId },
+          include: [{ model: CallPlan, as: 'callPlan' }],
+          transaction,
+        });
+        if (!visit || visit.callPlan.userId !== userId || visit.status !== VISIT_STATUS.CHECKED_IN || visit.customerId !== parseInt(customerId)) {
+          const error = new Error('Invalid or mismatched call plan visit');
+          error.statusCode = 400;
+          throw error;
+        }
+      }
+
       const sale = await Sale.create(
         {
           customerId,
@@ -103,6 +125,7 @@ class SalesService {
           total,
           notes,
           status: directSale ? ORDER_STATUS.DELIVERED : ORDER_STATUS.PENDING,
+          callPlanVisitId: callPlanVisitId || null,
         },
         { transaction }
       );
@@ -141,6 +164,12 @@ class SalesService {
           model: SaleItem,
           as: 'items',
           include: [{ model: Product, as: 'product', attributes: ['id', 'sku', 'name'] }],
+        },
+        {
+          model: CallPlanVisit,
+          as: 'callPlanVisit',
+          attributes: ['id', 'callPlanId'],
+          include: [{ model: CallPlan, as: 'callPlan', attributes: ['id', 'planNumber'] }],
         },
       ],
     });

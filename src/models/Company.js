@@ -66,6 +66,18 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: false,
       },
+      callPlanEnabled: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
+      // IANA timezone name. Call Plan's "today" (plan dates, auto-close) is always computed
+      // against this, never the server's own UTC clock.
+      timezone: {
+        type: DataTypes.STRING(50),
+        allowNull: false,
+        defaultValue: 'Asia/Yangon',
+      },
     },
     {
       tableName: 'companies',

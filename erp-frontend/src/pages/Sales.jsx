@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Card, Table, Button, Modal, Form, Spinner, Alert, Row, Col, Badge } from 'react-bootstrap';
-import { FaPlus, FaEye, FaTrash } from 'react-icons/fa';
+import { FaPlus, FaEye, FaTrash, FaRoute } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { salesAPI, customersAPI, productsAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -21,7 +21,11 @@ import SortableHeader from '../components/common/SortableHeader';
 
 const Sales = () => {
   const navigate = useNavigate();
-  const { user, isSuperAdmin, isSaleRep, canAccessCreditControl, updateUser } = useAuth();
+  const { user, isSuperAdmin, isSaleRep, canAccessCreditControl, canAccessCallPlan, updateUser } = useAuth();
+  // A Sale Rep with Call Plan access can only take orders from a checked-in visit (enforced
+  // server-side too) - the free-form New Sale button is replaced with a link to their call
+  // plans instead. Mirrors the mobile app's restrictedToCallPlanOrders.
+  const restrictedToCallPlanOrders = isSaleRep() && canAccessCallPlan();
   const currency = user?.company?.currency || 'USD';
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -280,10 +284,17 @@ const Sales = () => {
     <div>
       <div className="d-flex justify-content-between align-items-center mb-4">
         <h2>Sales Orders</h2>
-        <Button variant="primary" onClick={handleOpenModal}>
-          <FaPlus className="me-2" />
-          New Sale
-        </Button>
+        {restrictedToCallPlanOrders ? (
+          <Button variant="primary" onClick={() => navigate('/call-plans')}>
+            <FaRoute className="me-2" />
+            Go to Call Plans
+          </Button>
+        ) : (
+          <Button variant="primary" onClick={handleOpenModal}>
+            <FaPlus className="me-2" />
+            New Sale
+          </Button>
+        )}
       </div>
 
       <Card>
