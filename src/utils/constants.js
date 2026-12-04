@@ -95,6 +95,85 @@ module.exports = {
     OTHER: 'Other',
   },
 
+  // Call Plan statuses (plan header)
+  CALL_PLAN_STATUS: {
+    DRAFT: 'draft',
+    SUBMITTED: 'submitted',
+    APPROVED: 'approved',
+    REJECTED: 'rejected',
+    IN_PROGRESS: 'in_progress',
+    COMPLETED: 'completed',
+    CANCELLED: 'cancelled',
+  },
+
+  // Call Plan status transition map - enforced in callPlans.service.js the same way
+  // updateSaleStatus enforces ORDER_STATUS transitions.
+  CALL_PLAN_TRANSITIONS: {
+    draft: ['submitted', 'cancelled'],
+    submitted: ['approved', 'rejected', 'cancelled'],
+    rejected: ['draft', 'cancelled'],
+    approved: ['in_progress', 'cancelled'],
+    in_progress: ['completed'],
+    completed: [],
+    cancelled: [],
+  },
+
+  // Call Plan visit statuses
+  VISIT_STATUS: {
+    PLANNED: 'planned',
+    CHECKED_IN: 'checked_in',
+    COMPLETED: 'completed',
+    SKIPPED: 'skipped',
+    MISSED: 'missed',
+  },
+
+  VISIT_TRANSITIONS: {
+    planned: ['checked_in', 'skipped', 'missed'],
+    checked_in: ['completed'],
+    completed: [],
+    skipped: [],
+    missed: [],
+  },
+
+  // Visit outcome, recorded at check-out
+  VISIT_OUTCOME: {
+    ORDER_TAKEN: 'order_taken',
+    NO_ORDER_STOCK_OK: 'no_order_stock_ok',
+    NO_ORDER_PRICE: 'no_order_price',
+    SHOP_CLOSED: 'shop_closed',
+    OWNER_ABSENT: 'owner_absent',
+    FOLLOW_UP: 'follow_up',
+    OTHER: 'other',
+    AUTO_CLOSED: 'auto_closed',
+  },
+
+  // Visit objective, set when a visit is planned
+  VISIT_OBJECTIVE: {
+    ORDER: 'order',
+    FOLLOW_UP: 'follow_up',
+    NEW_PRODUCT: 'new_product',
+    RELATIONSHIP: 'relationship',
+    OTHER: 'other',
+  },
+
+  // How far ahead a plan's date may be set, and how many visits one plan may hold
+  CALL_PLAN_MAX_DAYS_AHEAD: 60,
+  CALL_PLAN_MAX_VISITS: 50,
+
+  // Offline action types the mobile app can queue and replay via POST /call-plans/sync
+  // (Phase 3) - each one maps to an existing single-action endpoint/service method.
+  CALL_PLAN_SYNC_ACTION_TYPES: ['check_in', 'check_out', 'skip', 'add_visit'],
+  CALL_PLAN_SYNC_MAX_ACTIONS: 100,
+
+  // How far in the future a visit's clientTime may be, to tolerate device clock drift
+  CALL_PLAN_CLIENT_TIME_TOLERANCE_MINUTES: 5,
+
+  // Whether a device GPS fix was captured for a check-in/check-out
+  LOCATION_STATUS: {
+    OK: 'ok',
+    UNAVAILABLE: 'unavailable',
+  },
+
   // Customer types
   CUSTOMER_TYPE: {
     CUSTOMER: 'customer',

@@ -8,6 +8,8 @@ Full-stack multi-tenant ERP system for SMEs: Node/Express/Sequelize (PostgreSQL)
 
 There are no automated tests in this repo (no test script/framework configured in either `package.json`).
 
+Test every new changes/fixs using chrome dev-tools mcp
+
 ## Commands
 
 ### Backend (repo root)

@@ -48,6 +48,8 @@ const Companies = () => {
     subscriptionEndDate: '',
     creditControlEnabled: false,
     expenseTrackerEnabled: false,
+    callPlanEnabled: false,
+    timezone: 'Asia/Yangon',
     createAdmin: false,
     adminName: '',
     adminEmail: '',
@@ -93,6 +95,8 @@ const Companies = () => {
         subscriptionEndDate: company.subscriptionEndDate || '',
         creditControlEnabled: !!company.creditControlEnabled,
         expenseTrackerEnabled: !!company.expenseTrackerEnabled,
+        callPlanEnabled: !!company.callPlanEnabled,
+        timezone: company.timezone || 'Asia/Yangon',
         createAdmin: false,
         adminName: '',
         adminEmail: '',
@@ -111,6 +115,8 @@ const Companies = () => {
         subscriptionEndDate: '',
         creditControlEnabled: false,
         expenseTrackerEnabled: false,
+        callPlanEnabled: false,
+        timezone: 'Asia/Yangon',
         createAdmin: false,
         adminName: '',
         adminEmail: '',
@@ -188,6 +194,8 @@ const Companies = () => {
         subscriptionEndDate: formData.subscriptionEndDate || null,
         creditControlEnabled: formData.creditControlEnabled,
         expenseTrackerEnabled: formData.expenseTrackerEnabled,
+        callPlanEnabled: formData.callPlanEnabled,
+        timezone: formData.timezone,
       };
 
       if (!selectedCompany && formData.createAdmin) {
@@ -452,6 +460,33 @@ const Companies = () => {
               />
               <Form.Text className="text-muted">
                 Lets this company record operating expenses. When on, they reduce net profit in the Profit &amp; Loss report. Once on, that company's own Admin decides per user (on the Users page) who else can record expenses.
+              </Form.Text>
+            </Form.Group>
+            <Form.Group className="mb-3">
+              <Form.Check
+                type="checkbox"
+                id="callPlanEnabled"
+                label="Call Plan Enabled"
+                checked={formData.callPlanEnabled}
+                onChange={(e) => setFormData({ ...formData, callPlanEnabled: e.target.checked })}
+              />
+              <Form.Text className="text-muted">
+                Lets sale reps and managers plan customer visits, with GPS-tracked check-in/out. Once on, that company's own Admin decides per user (on the Users page) who can use it - Sale Reps can be granted this too.
+              </Form.Text>
+            </Form.Group>
+            <Form.Group className="mb-3">
+              <Form.Label>Timezone</Form.Label>
+              <Form.Select
+                value={formData.timezone}
+                onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
+              >
+                <option value="Asia/Yangon">Asia/Yangon (UTC+06:30)</option>
+                <option value="Asia/Bangkok">Asia/Bangkok (UTC+07:00)</option>
+                <option value="Asia/Singapore">Asia/Singapore (UTC+08:00)</option>
+                <option value="UTC">UTC</option>
+              </Form.Select>
+              <Form.Text className="text-muted">
+                Used for "today" in Call Plan (plan dates, auto-close).
               </Form.Text>
             </Form.Group>
 

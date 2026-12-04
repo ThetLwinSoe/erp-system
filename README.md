@@ -246,13 +246,38 @@ The frontend will be available at `http://localhost:5173`
 | GET | `/api/reports/sales/export` | Export sales to CSV |
 | GET | `/api/reports/purchases` | Get purchases report |
 | GET | `/api/reports/purchases/export` | Export purchases to CSV |
+| GET | `/api/reports/call-plan-performance` | Call Plan KPIs by rep (compliance, strike rate, order value, avg time on site, etc.); gated by Call Plan access, not for Sale Rep |
+| GET | `/api/reports/call-plan-performance/export` | Export Call Plan performance report to CSV |
+
+### Call Plans
+Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). `/map` and the performance report are restricted to non-Sale-Rep roles (manager/staff with access, admin, superadmin) - Sale Rep's mobile app only ever shows their own day.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/call-plans/eligible-reps` | Users eligible to have a plan created for them (admin, or `callPlanAccess`) |
+| GET | `/api/call-plans/today` | The requesting user's own plan for today (company timezone); `data: null` when none |
+| GET | `/api/call-plans/map` | Plan vs. actual for one day, across the company or one rep (`?date?, userId?`); not for Sale Rep |
+| GET | `/api/call-plans` | List call plans (paginated; filters: `dateFrom`, `dateTo`, `userId`, `status`) |
+| GET | `/api/call-plans/:id` | Get a plan with its visits |
+| POST | `/api/call-plans` | Create a plan (`{ userId?, planDate, notes?, visits:[{customerId, plannedTime?, objective?}], submit? }`) |
+| PUT | `/api/call-plans/:id` | Replace a plan's header + visits (draft/rejected only) |
+| PATCH | `/api/call-plans/:id/status` | Submit / approve / reject / back-to-draft / cancel / complete ("End day") (`{ status, reason? }`) |
+| POST | `/api/call-plans/:id/copy` | Copy a plan's customers onto a new draft for another date (`{ planDate, userId? }`) |
+| POST | `/api/call-plans/:id/visits` | Add an unplanned visit to today's approved/in-progress plan (`{ customerId, objective?, clientUuid? }`) |
+| POST | `/api/call-plans/visits/:visitId/check-in` | Check in to a planned stop (`{ clientTime, lat?, lng?, accuracyM?, locationStatus? }`); GPS never blocks the check-in |
+| POST | `/api/call-plans/visits/:visitId/check-out` | Check out with an outcome (`{ clientTime, outcome?, notes?, lat?, lng?, accuracyM?, locationStatus? }`) |
+| POST | `/api/call-plans/visits/:visitId/skip` | Skip a planned stop with a reason (`{ clientTime, reason }`) |
+| POST | `/api/call-plans/sync` | Batch replay of offline actions queued by the mobile app, idempotent by each action's `clientUuid` (`{ actions: [{ clientUuid, type, visitId?, callPlanId?, payload }] }`) |
+
+A plan whose date has passed without the rep ending the day is auto-closed lazily (open visit → `completed`/`auto_closed`, planned → `missed`, plan → `completed`) the next time anyone in the company hits `GET /today` or `GET /api/call-plans`; `src/scripts/closeCallPlans.js` is a manual safety net for a company nobody queries that day.
 
 ## User Roles
 
 - **superadmin**: Full access including company management
 - **admin**: Full access to all features within their company
-- **manager**: Access to all business operations
+- **manager**: Access to all business operations; can approve Call Plans when granted access
 - **staff**: Limited access to day-to-day operations
+- **sale_rep**: Restricted to their own sales/customers; can be granted Call Plan access to create and run their own plans (but never approves one)
 
 ## API Response Format
 

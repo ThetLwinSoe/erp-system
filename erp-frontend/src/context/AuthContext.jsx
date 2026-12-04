@@ -74,6 +74,17 @@ export const AuthProvider = ({ children }) => {
   // + User.expenseTrackerAccess). Mirrors evaluateExpenseTrackerAccess on the backend - keep in sync.
   const canAccessExpenseTracker = () =>
     isSuperAdmin() || (!!user?.company?.expenseTrackerEnabled && user?.role !== 'sale_rep' && (user?.role === 'admin' || !!user?.expenseTrackerAccess));
+  // Call Plan follows the same two-knob shape as Credit Control/Expense Tracker, with ONE
+  // difference: Sale Rep is NOT hard-excluded - a rep with callPlanAccess=true passes, since
+  // reps are the ones who actually run plans. Mirrors evaluateCallPlanAccess on the backend -
+  // keep in sync.
+  const canAccessCallPlan = () =>
+    isSuperAdmin() || (!!user?.company?.callPlanEnabled && (user?.role === 'admin' || !!user?.callPlanAccess));
+  // Only admin/superadmin always approve; a manager needs callPlanAccess too. Staff and Sale
+  // Rep never approve, regardless of their own callPlanAccess value. Mirrors
+  // canApproveCallPlan in src/services/callPlans.service.js on the backend.
+  const canApproveCallPlan = () =>
+    isSuperAdmin() || user?.role === 'admin' || (user?.role === 'manager' && !!user?.callPlanAccess);
   const getCompanyId = () => user?.companyId;
   const getCompanyName = () => user?.company?.name;
 
@@ -95,6 +106,8 @@ export const AuthProvider = ({ children }) => {
     canAccessSalesReturns,
     canAccessCreditControl,
     canAccessExpenseTracker,
+    canAccessCallPlan,
+    canApproveCallPlan,
     getCompanyId,
     getCompanyName,
     isAuthenticated: !!user,
