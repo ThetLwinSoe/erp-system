@@ -1,7 +1,7 @@
 const { Sale, SaleItem, Customer, User, Product, Company, Payment, SalesReturn, sequelize } = require('../models');
 const SalesService = require('../services/sales.service');
 const ApiResponse = require('../utils/apiResponse');
-const { PAGINATION, ORDER_STATUS, SALES_RETURN_STATUS } = require('../utils/constants');
+const { PAGINATION, ORDER_STATUS, SALES_RETURN_STATUS, ROLES } = require('../utils/constants');
 const { getCompanyIdForCreate, evaluateCreditControlAccess } = require('../middleware/companyScope');
 const { Op } = require('sequelize');
 
@@ -18,6 +18,30 @@ const paymentStatusFor = (paidAmount, netTotal) => {
   if (paidAmount <= 0) return 'unpaid';
   if (paidAmount >= parseFloat(netTotal)) return 'paid';
   return 'partial';
+};
+
+/**
+ * The UTC instant at which a company-timezone calendar date (yyyy-MM-dd) begins - lets a
+ * date-range filter compare against a sale's real UTC createdAt using the company's own
+ * day boundaries, never the app server's UTC clock (Render runs UTC, but a tenant is almost
+ * never in UTC) - same rationale as callPlans.service.js's getCompanyToday. Without this, an
+ * order placed shortly after local midnight in any UTC+ timezone has a createdAt that's
+ * still "yesterday" in UTC, and silently falls outside a "today" filter.
+ */
+const startOfCompanyDayUtc = (dateStr, timeZone) => {
+  const naiveUtc = new Date(`${dateStr}T00:00:00.000Z`);
+  const asTz = new Date(naiveUtc.toLocaleString('en-US', { timeZone }));
+  const asUtc = new Date(naiveUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(naiveUtc.getTime() - (asTz.getTime() - asUtc.getTime()));
+};
+
+// The next calendar date string (yyyy-MM-dd) after dateStr - used with startOfCompanyDayUtc
+// to get the true start of the following company-day, rather than a flat +24h, so the
+// end-of-range boundary stays correct on a DST transition day.
+const nextCalendarDateStr = (dateStr) => {
+  const d = new Date(`${dateStr}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 };
 
 // Net total after completed returns - only completed returns reduce what's
@@ -99,17 +123,27 @@ class SalesController {
         ];
       }
 
-      // Date range filtering
+      // Date range filtering - boundaries computed in the company's own timezone (falls
+      // back to UTC only for a superadmin viewing all companies with no companyId filter).
       const { startDate, endDate } = req.query;
       if (startDate || endDate) {
+        // req.user.company is already eager-loaded by middleware/auth.js's authenticate for
+        // every non-superadmin request, and is always that user's own company - only a
+        // superadmin viewing another company via ?companyId= needs the extra round trip.
+        let timeZone = 'UTC';
+        if (req.user.role !== ROLES.SUPERADMIN) {
+          timeZone = req.user.company?.timezone || 'UTC';
+        } else if (whereClause.companyId) {
+          const company = await Company.findByPk(whereClause.companyId);
+          timeZone = company?.timezone || 'UTC';
+        }
+
         whereClause.createdAt = {};
         if (startDate) {
-          whereClause.createdAt[Op.gte] = new Date(startDate);
+          whereClause.createdAt[Op.gte] = startOfCompanyDayUtc(startDate, timeZone);
         }
         if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          whereClause.createdAt[Op.lte] = end;
+          whereClause.createdAt[Op.lt] = startOfCompanyDayUtc(nextCalendarDateStr(endDate), timeZone);
         }
       }
 
