@@ -4,6 +4,7 @@ const { toCSV } = require('../utils/csv');
 const { Op } = require('sequelize');
 const { ROLES, CUSTOMER_TYPE, CALL_PLAN_STATUS, VISIT_STATUS, VISIT_OUTCOME, LOCATION_STATUS } = require('../utils/constants');
 const CallPlansService = require('../services/callPlans.service');
+const { startOfCompanyDayUtc, nextCalendarDateStr } = require('../utils/companyTime');
 
 class ReportsController {
   /**
@@ -42,16 +43,21 @@ class ReportsController {
         whereClause.userId = req.user.id;
       }
 
-      // Date range filter
+      // Date range filter - boundaries computed in the company's own timezone, not the app
+      // server's UTC clock (see src/utils/companyTime.js). whereClause.companyId is always
+      // set here: the superadmin-without-companyId case already returned above.
       if (startDate || endDate) {
+        const timeZone =
+          req.user.role !== ROLES.SUPERADMIN
+            ? req.user.company?.timezone || 'UTC'
+            : (await Company.findByPk(whereClause.companyId))?.timezone || 'UTC';
+
         whereClause.createdAt = {};
         if (startDate) {
-          whereClause.createdAt[Op.gte] = new Date(startDate);
+          whereClause.createdAt[Op.gte] = startOfCompanyDayUtc(startDate, timeZone);
         }
         if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          whereClause.createdAt[Op.lte] = end;
+          whereClause.createdAt[Op.lt] = startOfCompanyDayUtc(nextCalendarDateStr(endDate), timeZone);
         }
       }
 
@@ -244,15 +250,21 @@ class ReportsController {
         whereClause.userId = req.user.id;
       }
 
+      // Date range filter - boundaries computed in the company's own timezone, not the app
+      // server's UTC clock (see src/utils/companyTime.js). whereClause.companyId is always
+      // set here: the superadmin-without-companyId case already returned above.
       if (startDate || endDate) {
+        const timeZone =
+          req.user.role !== ROLES.SUPERADMIN
+            ? req.user.company?.timezone || 'UTC'
+            : (await Company.findByPk(whereClause.companyId))?.timezone || 'UTC';
+
         whereClause.createdAt = {};
         if (startDate) {
-          whereClause.createdAt[Op.gte] = new Date(startDate);
+          whereClause.createdAt[Op.gte] = startOfCompanyDayUtc(startDate, timeZone);
         }
         if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          whereClause.createdAt[Op.lte] = end;
+          whereClause.createdAt[Op.lt] = startOfCompanyDayUtc(nextCalendarDateStr(endDate), timeZone);
         }
       }
 
