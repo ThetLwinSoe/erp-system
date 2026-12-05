@@ -1,7 +1,7 @@
 const { Sale, SaleItem, Customer, User, Product, Company, Payment, SalesReturn, sequelize } = require('../models');
 const SalesService = require('../services/sales.service');
 const ApiResponse = require('../utils/apiResponse');
-const { PAGINATION, ORDER_STATUS, SALES_RETURN_STATUS } = require('../utils/constants');
+const { PAGINATION, ORDER_STATUS, SALES_RETURN_STATUS, ROLES } = require('../utils/constants');
 const { getCompanyIdForCreate, evaluateCreditControlAccess } = require('../middleware/companyScope');
 const { Op } = require('sequelize');
 
@@ -33,6 +33,15 @@ const startOfCompanyDayUtc = (dateStr, timeZone) => {
   const asTz = new Date(naiveUtc.toLocaleString('en-US', { timeZone }));
   const asUtc = new Date(naiveUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
   return new Date(naiveUtc.getTime() - (asTz.getTime() - asUtc.getTime()));
+};
+
+// The next calendar date string (yyyy-MM-dd) after dateStr - used with startOfCompanyDayUtc
+// to get the true start of the following company-day, rather than a flat +24h, so the
+// end-of-range boundary stays correct on a DST transition day.
+const nextCalendarDateStr = (dateStr) => {
+  const d = new Date(`${dateStr}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 };
 
 // Net total after completed returns - only completed returns reduce what's
@@ -118,16 +127,23 @@ class SalesController {
       // back to UTC only for a superadmin viewing all companies with no companyId filter).
       const { startDate, endDate } = req.query;
       if (startDate || endDate) {
-        const company = whereClause.companyId ? await Company.findByPk(whereClause.companyId) : null;
-        const timeZone = company?.timezone || 'UTC';
+        // req.user.company is already eager-loaded by middleware/auth.js's authenticate for
+        // every non-superadmin request, and is always that user's own company - only a
+        // superadmin viewing another company via ?companyId= needs the extra round trip.
+        let timeZone = 'UTC';
+        if (req.user.role !== ROLES.SUPERADMIN) {
+          timeZone = req.user.company?.timezone || 'UTC';
+        } else if (whereClause.companyId) {
+          const company = await Company.findByPk(whereClause.companyId);
+          timeZone = company?.timezone || 'UTC';
+        }
 
         whereClause.createdAt = {};
         if (startDate) {
           whereClause.createdAt[Op.gte] = startOfCompanyDayUtc(startDate, timeZone);
         }
         if (endDate) {
-          const nextDay = new Date(startOfCompanyDayUtc(endDate, timeZone).getTime() + 24 * 60 * 60 * 1000);
-          whereClause.createdAt[Op.lt] = nextDay;
+          whereClause.createdAt[Op.lt] = startOfCompanyDayUtc(nextCalendarDateStr(endDate), timeZone);
         }
       }
 
