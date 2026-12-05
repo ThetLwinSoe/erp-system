@@ -20,6 +20,21 @@ const paymentStatusFor = (paidAmount, netTotal) => {
   return 'partial';
 };
 
+/**
+ * The UTC instant at which a company-timezone calendar date (yyyy-MM-dd) begins - lets a
+ * date-range filter compare against a sale's real UTC createdAt using the company's own
+ * day boundaries, never the app server's UTC clock (Render runs UTC, but a tenant is almost
+ * never in UTC) - same rationale as callPlans.service.js's getCompanyToday. Without this, an
+ * order placed shortly after local midnight in any UTC+ timezone has a createdAt that's
+ * still "yesterday" in UTC, and silently falls outside a "today" filter.
+ */
+const startOfCompanyDayUtc = (dateStr, timeZone) => {
+  const naiveUtc = new Date(`${dateStr}T00:00:00.000Z`);
+  const asTz = new Date(naiveUtc.toLocaleString('en-US', { timeZone }));
+  const asUtc = new Date(naiveUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
+  return new Date(naiveUtc.getTime() - (asTz.getTime() - asUtc.getTime()));
+};
+
 // Net total after completed returns - only completed returns reduce what's
 // owed (matches when stock is actually restored), so pending/approved
 // returns don't move this yet.
@@ -99,17 +114,20 @@ class SalesController {
         ];
       }
 
-      // Date range filtering
+      // Date range filtering - boundaries computed in the company's own timezone (falls
+      // back to UTC only for a superadmin viewing all companies with no companyId filter).
       const { startDate, endDate } = req.query;
       if (startDate || endDate) {
+        const company = whereClause.companyId ? await Company.findByPk(whereClause.companyId) : null;
+        const timeZone = company?.timezone || 'UTC';
+
         whereClause.createdAt = {};
         if (startDate) {
-          whereClause.createdAt[Op.gte] = new Date(startDate);
+          whereClause.createdAt[Op.gte] = startOfCompanyDayUtc(startDate, timeZone);
         }
         if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          whereClause.createdAt[Op.lte] = end;
+          const nextDay = new Date(startOfCompanyDayUtc(endDate, timeZone).getTime() + 24 * 60 * 60 * 1000);
+          whereClause.createdAt[Op.lt] = nextDay;
         }
       }
 
