@@ -472,7 +472,7 @@ class CallPlansService {
     if (plan.userId !== requestingUser.id) {
       fail('You can only add visits to your own plan', 403);
     }
-    if (requestingUser.role === ROLES.SALE_REP) {
+    if (requestingUser.role === ROLES.SALE_REP && !requestingUser.unplannedVisitAccess) {
       fail('Sale Rep cannot add an unplanned visit', 403);
     }
     if (![CALL_PLAN_STATUS.APPROVED, CALL_PLAN_STATUS.IN_PROGRESS].includes(plan.status)) {
