@@ -215,7 +215,13 @@ const ContactsPage = ({ type, label, labelPlural }) => {
             <Table striped hover responsive>
               <thead>
                 <tr>
-                  <th>Code</th>
+                  <SortableHeader
+                    label="Code"
+                    field={type === 'customer' ? 'customerCode' : 'supplierCode'}
+                    sortBy={sortBy}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                  />
                   <SortableHeader label="Name" field="name" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
                   <SortableHeader label="Email" field="email" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
                   <SortableHeader label="Phone" field="phone" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />

@@ -5,7 +5,7 @@ const { companyScope, requireCreditControlAccess } = require('../middleware/comp
 const { customerValidation, paginationValidation, sortValidation } = require('../middleware/validate');
 const { uploadCSV } = require('../middleware/upload');
 
-const CUSTOMER_SORT_FIELDS = ['name', 'email', 'phone', 'city', 'type', 'status', 'createdAt', 'company', 'balance'];
+const CUSTOMER_SORT_FIELDS = ['name', 'email', 'phone', 'city', 'type', 'status', 'createdAt', 'company', 'balance', 'customerCode', 'supplierCode'];
 
 const router = express.Router();
 
