@@ -250,7 +250,7 @@ The frontend will be available at `http://localhost:5173`
 | GET | `/api/reports/call-plan-performance/export` | Export Call Plan performance report to CSV |
 
 ### Call Plans
-Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). `/map` and the performance report are restricted to non-Sale-Rep roles (manager/staff with access, admin, superadmin) - Sale Rep's mobile app only ever shows their own day.
+Gated by Call Plan (`companies.callPlanEnabled` + `users.callPlanAccess`, admin always allowed, Sale Rep can be granted access). `/map` and the performance report are restricted to non-Sale-Rep roles (manager/staff with access, admin, superadmin) - Sale Rep's mobile app only ever shows their own day. Adding an unplanned visit (`POST /:id/visits`) is further gated for a Sale Rep by `users.unplannedVisitAccess`, a sub-permission of `callPlanAccess` - every other role can always add one.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|

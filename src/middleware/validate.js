@@ -52,6 +52,7 @@ const userValidation = {
     body('creditControlAccess').optional().isBoolean().withMessage('Credit Control access must be true or false'),
     body('expenseTrackerAccess').optional().isBoolean().withMessage('Expense Tracker access must be true or false'),
     body('callPlanAccess').optional().isBoolean().withMessage('Call Plan access must be true or false'),
+    body('unplannedVisitAccess').optional().isBoolean().withMessage('Allow Unplanned Visit must be true or false'),
     handleValidation,
   ],
   update: [
@@ -65,6 +66,7 @@ const userValidation = {
     body('creditControlAccess').optional().isBoolean().withMessage('Credit Control access must be true or false'),
     body('expenseTrackerAccess').optional().isBoolean().withMessage('Expense Tracker access must be true or false'),
     body('callPlanAccess').optional().isBoolean().withMessage('Call Plan access must be true or false'),
+    body('unplannedVisitAccess').optional().isBoolean().withMessage('Allow Unplanned Visit must be true or false'),
     handleValidation,
   ],
   getById: [
