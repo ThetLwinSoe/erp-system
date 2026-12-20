@@ -58,6 +58,14 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: false,
       },
+      // Sub-permission of callPlanAccess: only matters for a Sale Rep (every other role was
+      // never blocked from adding an unplanned visit) - see addUnplannedVisit in
+      // services/callPlans.service.js.
+      unplannedVisitAccess: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
       // Last "Direct sale" choice made when creating a sales order (migration 011).
       directSalesEnabled: {
         type: DataTypes.BOOLEAN,

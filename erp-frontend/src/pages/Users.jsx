@@ -40,6 +40,7 @@ const Users = () => {
     creditControlAccess: false,
     expenseTrackerAccess: false,
     callPlanAccess: false,
+    unplannedVisitAccess: false,
   });
 
   // For superadmin, Credit Control availability depends on whichever company
@@ -112,6 +113,7 @@ const Users = () => {
         creditControlAccess: !!user.creditControlAccess,
         expenseTrackerAccess: !!user.expenseTrackerAccess,
         callPlanAccess: !!user.callPlanAccess,
+        unplannedVisitAccess: !!user.unplannedVisitAccess,
       });
     } else {
       setSelectedUser(null);
@@ -124,6 +126,7 @@ const Users = () => {
         creditControlAccess: false,
         expenseTrackerAccess: false,
         callPlanAccess: false,
+        unplannedVisitAccess: false,
       });
     }
     setError(null);
@@ -312,6 +315,21 @@ const Users = () => {
                 <Form.Text className="text-muted">
                   Lets this person create and run call plans. Admins always can. Can be granted to a Sale Rep.
                 </Form.Text>
+                {formData.role === ROLES.SALE_REP && (
+                  <div className="ms-4 mt-2">
+                    <Form.Check
+                      type="checkbox"
+                      id="unplannedVisitAccess"
+                      label="Allow Unplanned Visit"
+                      checked={formData.unplannedVisitAccess}
+                      disabled={!formData.callPlanAccess}
+                      onChange={(e) => setFormData({ ...formData, unplannedVisitAccess: e.target.checked })}
+                    />
+                    <Form.Text className="text-muted">
+                      Lets this Sale Rep add a visit to a customer outside today's plan, from the mobile app.
+                    </Form.Text>
+                  </div>
+                )}
               </Form.Group>
             )}
             {isSuperAdmin() && (

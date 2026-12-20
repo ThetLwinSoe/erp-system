@@ -104,6 +104,7 @@ const CallPlansMap = () => {
           groupKey: v.rep.id,
           color: callPlanRepColor(v.rep.id),
           title: `${v.rep.name} - ${v.customer?.name || 'Customer'}`,
+          isUnplanned: v.isUnplanned,
           lines: [
             `Check-in: ${formatTime(v.checkInAt)}`,
             v.checkOutAt ? `Check-out: ${formatTime(v.checkOutAt)}` : 'Still checked in',
